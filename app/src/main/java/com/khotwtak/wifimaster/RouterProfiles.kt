@@ -73,7 +73,10 @@ object RouterProfiles {
         // Prefer exact device/firmware fingerprints over broad vendor matches.
         return all.firstOrNull { profile ->
             profile.id == "zte-h168n-v35-orange" &&
-                profile.fingerprints.any { value.contains(it) }
+                (
+                    profile.fingerprints.any { value.contains(it) } ||
+                    (value.contains("h168n") && Regex("""v3\\.5(?:\\.\\d+)?""", RegexOption.IGNORE_CASE).containsMatchIn(value))
+                )
         } ?: all.drop(1).firstOrNull { profile ->
             profile.fingerprints.any(value::contains)
         }
