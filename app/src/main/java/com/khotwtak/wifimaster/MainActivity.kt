@@ -57,13 +57,23 @@ class MainActivity : Activity() {
         "Huawei DG8045",
         "Huawei HG8245 / GPON",
         "Huawei B315 / B535 (4G)",
-        "ZTE H168N",
+        "ZTE ZXHN H168N V3.5 (Orange)",
+        "ZTE ZXHN H168N V3.1",
+        "ZTE H188A / H298A",
         "ZTE H188A",
         "ZTE H108N / H108L",
         "ZTE F660 / F670 / F680",
         "TP-Link Archer / DSL",
         "Nokia Fiber / GPON",
+        "FiberHome AN5506 / GPON",
+        "Sercomm / Orange",
+        "Arcadyan / ISP Router",
+        "Zyxel DSL / Fiber",
+        "ASUS Router",
+        "Tenda Router",
+        "Mercusys Router",
         "D-Link DSL",
+        "Netis Router",
         "موديل آخر / سوفت معدل"
     )
 
@@ -331,10 +341,20 @@ class MainActivity : Activity() {
                     fingerprint.contains("hg531") -> "Huawei HG531 V1"
                     fingerprint.contains("hg560") -> "Huawei HG560 V1"
                     fingerprint.contains("hg532") -> "Huawei HG532"
+                    fingerprint.contains("zxhn h168n") || fingerprint.contains("h168n v3.5") -> "ZTE ZXHN H168N V3.5"
+                    fingerprint.contains("zxhn h188a") || fingerprint.contains("h188a") -> "ZTE H188A"
                     fingerprint.contains("zxhn") || fingerprint.contains("zte") -> "ZTE (يلزم تأكيد الموديل)"
                     fingerprint.contains("tp-link") || fingerprint.contains("tplink") -> "TP-Link (يلزم تأكيد الموديل)"
                     fingerprint.contains("d-link") || fingerprint.contains("dlink") -> "D-Link (يلزم تأكيد الموديل)"
                     fingerprint.contains("nokia") -> "Nokia (يلزم تأكيد الموديل)"
+                    fingerprint.contains("fiberhome") -> "FiberHome (يلزم تأكيد الموديل)"
+                    fingerprint.contains("zyxel") -> "Zyxel (يلزم تأكيد الموديل)"
+                    fingerprint.contains("sercomm") -> "Sercomm (يلزم تأكيد الموديل)"
+                    fingerprint.contains("arcadyan") -> "Arcadyan (يلزم تأكيد الموديل)"
+                    fingerprint.contains("tenda") -> "Tenda (يلزم تأكيد الموديل)"
+                    fingerprint.contains("mercusys") -> "Mercusys (يلزم تأكيد الموديل)"
+                    fingerprint.contains("asus") -> "ASUS (يلزم تأكيد الموديل)"
+                    fingerprint.contains("netis") -> "Netis (يلزم تأكيد الموديل)"
                     fingerprint.contains("huawei") || (fingerprint.contains("login.cgi") && fingerprint.contains("txt_username") && fingerprint.contains("txt_password")) -> "Huawei (الموديل غير محسوم)"
                     else -> null
                 }
@@ -380,8 +400,8 @@ class MainActivity : Activity() {
         form.addView(username)
         form.addView(password)
         val dialog = AlertDialog.Builder(this)
-            .setTitle("تسجيل الدخول إلى Huawei HG531 V1")
-            .setMessage("أدخل بيانات إدارة الراوتر التي تستخدمها في المتصفح. لن يحفظ التطبيق كلمة المرور.")
+            .setTitle("تسجيل الدخول إلى الراوتر")
+            .setMessage("أدخل بيانات إدارة الراوتر التي تستخدمها في المتصفح. ستُستخدم لهذه المحاولة فقط ولن يحفظ التطبيق كلمة المرور.")
             .setView(form)
             .setPositiveButton("تسجيل الدخول", null)
             .setNegativeButton("إلغاء", null)
