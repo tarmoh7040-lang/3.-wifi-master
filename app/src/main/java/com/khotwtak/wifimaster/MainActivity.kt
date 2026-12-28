@@ -532,6 +532,30 @@ class MainActivity : Activity() {
                         }
                     }
                     if (emittedRanges.isEmpty()) report.append("لم تظهر مواضع كود الدخول المحددة في HTML.\\n")
+                    // Extract targeted login-related code rather than a fixed prefix that may
+                    // stop inside the bundled SHA-256 library. Never print input values or token values.
+                    val loginPatterns = listOf(
+                        "Frm_Password", "Frm_Username", "FakePasPassword",
+                        "submitForm.addParameter", "new webSubmitForm",
+                        "sha256(", "sha256\\.", "LoginId", "loginSubmit",
+                        "function Login", "function login", "function doLogin",
+                        "_sessionTmpToken"
+                    )
+                    val emittedRanges = mutableListOf<IntRange>()
+                    loginPatterns.forEach { pattern ->
+                        Regex(Regex.escape(pattern), RegexOption.IGNORE_CASE).findAll(html).take(4).forEach { hit ->
+                            val start = (hit.range.first - 900).coerceAtLeast(0)
+                            val end = (hit.range.last + 1300).coerceAtMost(html.length)
+                            if (emittedRanges.none { start <= it.last && end >= it.first }) {
+                                emittedRanges.add(start..end)
+                                val excerpt = html.substring(start, end)
+                                    .replace(Regex("(?is)(_sessionTmpToken\\s*=\\s*['\\\"])[^'\\\"]+(['\\\"])"), "$1[REDACTED]$2")
+                                    .replace(Regex("(?is)(<input\\b[^>]*type\\s*=\\s*['\\\"]password['\\\"][^>]*value\\s*=\\s*['\\\"])[^'\\\"]*"), "$1[REDACTED]")
+                                report.append("مقطع مرتبط بـ $pattern (قيم الأسرار محجوبة):\\n")
+                                report.append(excerpt).append("\\n---\\n")
+                            }
+                        }
+                    }
                     val scriptPaths = (scripts + listOf("/js/util.js", "/lang/footer.res")).distinct().take(5)
                     for (scriptPath in scriptPaths) {
                         try {
