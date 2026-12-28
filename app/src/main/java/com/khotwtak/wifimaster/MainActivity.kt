@@ -34,6 +34,7 @@ class MainActivity : Activity() {
     private lateinit var connectionText: TextView
     private lateinit var speedText: TextView
     private lateinit var modelText: TextView
+    private lateinit var routerStatusText: TextView
 
     private var gateway = "غير متاح"
     private var selectedModel = "لم يتم تحديد الموديل"
@@ -162,9 +163,14 @@ class MainActivity : Activity() {
         root.addView(card().apply {
             addView(text("إدارة الراوتر", 20f, Color.WHITE, true))
             addView(text(
-                "إدارة اسم الشبكة وكلمة المرور والأجهزة المتصلة والحظر وإعادة التشغيل ستُفعّل تدريجيًا بعد اختبار التوافق مع كل موديل. لا يتم فتح متصفح خارجي.",
+                "اختبر التطبيق أولًا إمكانية الوصول إلى صفحة إدارة الراوتر محليًا. الاختبار لا يرسل كلمة مرور ولا يغيّر أي إعداد.",
                 13f, pale
             ))
+            routerStatusText = text("حالة الراوتر: لم يتم الاختبار بعد", 14f, cyan)
+            addView(routerStatusText)
+            addView(button("اختبار الاتصال المحلي بالراوتر").apply {
+                setOnClickListener { testRouterConnection() }
+            })
         })
 
         root.addView(card().apply {
@@ -245,6 +251,52 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("إلغاء", null)
             .show()
+    }
+
+    private fun testRouterConnection() {
+        val target = gateway
+        if (target == "غير متاح") {
+            routerStatusText.text = "حالة الراوتر: لم يتم اكتشاف عنوانه. اتصل بشبكة Wi-Fi أولًا."
+            return
+        }
+
+        routerStatusText.text = "حالة الراوتر: جارٍ اختبار الاتصال..."
+        thread {
+            var message: String
+            try {
+                val conn = (URL("http://$target/").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 4500
+                    readTimeout = 4500
+                    instanceFollowRedirects = false
+                    useCaches = false
+                    setRequestProperty("Connection", "close")
+                }
+                val code = conn.responseCode
+                val server = conn.getHeaderField("Server")?.take(80)
+                val page = try {
+                    (if (code in 200..399) conn.inputStream else conn.errorStream)
+                        ?.bufferedReader()?.use { it.readText().take(5000) }.orEmpty()
+                } catch (_: Exception) { "" }
+                conn.disconnect()
+
+                val title = Regex("(?is)<title[^>]*>(.*?)</title>")
+                    .find(page)?.groupValues?.getOrNull(1)
+                    ?.replace(Regex("\\s+"), " ")?.trim()?.take(70)
+
+                message = when (code) {
+                    in 200..399 -> "الراوتر يستجيب محليًا (HTTP $code)."
+                    401, 403 -> "صفحة الراوتر متاحة وتطلب صلاحية دخول (HTTP $code)."
+                    else -> "تم الوصول إلى الجهاز، وردّ بصفحة HTTP ($code)."
+                }
+                if (!title.isNullOrBlank()) message += " العنوان: $title."
+                if (!server.isNullOrBlank()) message += " الخادم: $server."
+                message += " لم يتم تسجيل الدخول أو تغيير أي إعداد."
+            } catch (e: Exception) {
+                message = "تعذر الوصول إلى صفحة الراوتر على $target. تأكد أنك متصل بشبكته وأن عنوان البوابة صحيح."
+            }
+            runOnUiThread { routerStatusText.text = "حالة الراوتر: $message" }
+        }
     }
 
     private fun card(): LinearLayout {
