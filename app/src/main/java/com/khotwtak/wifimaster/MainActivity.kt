@@ -401,7 +401,7 @@ class MainActivity : Activity() {
                     val contentType = connection.contentType.orEmpty()
                     connection.disconnect()
                     if (html.isBlank()) {
-                        report.append("$scheme:// — HTTP $code، لا يوجد محتوى مقروء.\\n")
+                        report.append("$scheme:// — HTTP $code، لا يوجد محتوى مقروء.\n")
                         continue
                     }
                     foundPage = true
@@ -415,19 +415,19 @@ class MainActivity : Activity() {
                         .findAll(html).map { it.groupValues[1] }.take(12).toList()
                     val markers = listOf("login.cgi", "challange", "challenge", "Username", "Password", "SessionID")
                         .filter { html.contains(it, true) }
-                    report.append("$scheme:// — HTTP $code\\n")
-                    report.append("العنوان: $title\\n")
-                    report.append("نوع المحتوى: $contentType\\n")
-                    report.append("النماذج: ${if (formActions.isEmpty()) "لا يوجد form ظاهر" else formActions.joinToString("، ")}\\n")
-                    report.append("مؤشرات الصفحة: ${if (markers.isEmpty()) "لم تظهر" else markers.joinToString("، ")}\\n")
-                    report.append("ملفات JavaScript: ${if (scripts.isEmpty()) "لا توجد ملفات خارجية" else scripts.joinToString("، ")}\\n")
+                    report.append("$scheme:// — HTTP $code\n")
+                    report.append("العنوان: $title\n")
+                    report.append("نوع المحتوى: $contentType\n")
+                    report.append("النماذج: ${if (formActions.isEmpty()) "لا يوجد form ظاهر" else formActions.joinToString("، ")}\n")
+                    report.append("مؤشرات الصفحة: ${if (markers.isEmpty()) "لم تظهر" else markers.joinToString("، ")}\n")
+                    report.append("ملفات JavaScript: ${if (scripts.isEmpty()) "لا توجد ملفات خارجية" else scripts.joinToString("، ")}\n")
                     val inlineScripts = Regex("(?is)<script\\b(?![^>]*src=)[^>]*>(.*?)</script>").findAll(html)
                         .map { it.groupValues[1] }.toList()
                     val interesting = Regex("(?i)login|challange|challenge|username|password|sessionid|csrf|token|sha256|md5|post")
                     val inlineHits = inlineScripts.flatMap { it.lines() }.filter { interesting.containsMatchIn(it) }.distinct().take(18)
                     if (inlineHits.isNotEmpty()) {
-                        report.append("مقتطفات من JavaScript داخل الصفحة:\\n")
-                        inlineHits.forEach { report.append(it.trim().take(220)).append('\\n') }
+                        report.append("مقتطفات من JavaScript داخل الصفحة:\n")
+                        inlineHits.forEach { report.append(it.trim().take(220)).append('\n') }
                     }
                     val scriptPaths = (scripts + listOf("/js/util.js", "/lang/footer.res")).distinct().take(5)
                     for (scriptPath in scriptPaths) {
@@ -443,28 +443,28 @@ class MainActivity : Activity() {
                             val scriptText = (if (scriptCode in 200..399) scriptConn.inputStream else scriptConn.errorStream)
                                 ?.bufferedReader()?.use { it.readText().take(100000) }.orEmpty()
                             scriptConn.disconnect()
-                            report.append("فحص $scriptPath: HTTP $scriptCode، حجم النص ${scriptText.length}\\n")
+                            report.append("فحص $scriptPath: HTTP $scriptCode، حجم النص ${scriptText.length}\n")
                             val lines = scriptText.lines()
                             val hits = lines.withIndex().filter { interesting.containsMatchIn(it.value) }.take(24)
                             if (hits.isNotEmpty()) {
                                 hits.forEach { hit ->
-                                    report.append("L${hit.index + 1}: ${hit.value.trim().take(240)}\\n")
+                                    report.append("L${hit.index + 1}: ${hit.value.trim().take(240)}\n")
                                 }
                             } else {
-                                report.append("لم تظهر كلمات مرتبطة بتسجيل الدخول في هذا الملف.\\n")
+                                report.append("لم تظهر كلمات مرتبطة بتسجيل الدخول في هذا الملف.\n")
                             }
                         } catch (scriptError: Exception) {
-                            report.append("تعذر قراءة $scriptPath: ${scriptError.javaClass.simpleName}\\n")
+                            report.append("تعذر قراءة $scriptPath: ${scriptError.javaClass.simpleName}\n")
                         }
                     }
-                    report.append("الرابط النهائي: $finalUrl\\n\\n")
+                    report.append("الرابط النهائي: $finalUrl\n\n")
                     break
                 } catch (e: Exception) {
-                    report.append("$scheme:// — تعذر الفحص: ${e.javaClass.simpleName}\\n")
+                    report.append("$scheme:// — تعذر الفحص: ${e.javaClass.simpleName}\n")
                 }
             }
-            if (!foundPage) report.append("لم يتمكن التطبيق من قراءة صفحة الراوتر عبر HTTP أو HTTPS.\\n")
-            report.append("\\nلم يتم إرسال اسم المستخدم أو كلمة المرور، ولم يتم تغيير أي إعداد.")
+            if (!foundPage) report.append("لم يتمكن التطبيق من قراءة صفحة الراوتر عبر HTTP أو HTTPS.\n")
+            report.append("\nلم يتم إرسال اسم المستخدم أو كلمة المرور، ولم يتم تغيير أي إعداد.")
             runOnUiThread {
                 routerStatusText.text = "انتهى تشخيص صفحة الدخول."
                 AlertDialog.Builder(this)
