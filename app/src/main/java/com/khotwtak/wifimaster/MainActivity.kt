@@ -294,15 +294,38 @@ class MainActivity : Activity() {
                 val server = conn.getHeaderField("Server")?.take(80)
                 val page = try {
                     (if (code in 200..399) conn.inputStream else conn.errorStream)
-                        ?.bufferedReader()?.use { it.readText().take(5000) }.orEmpty()
+                        ?.bufferedReader()?.use { it.readText().take(250000) }.orEmpty()
                 } catch (_: Exception) { "" }
+                val finalUrl = conn.url
+                val scriptPaths = Regex("(?is)<script\\\\b[^>]*src\\\\s*=\\\\s*['\\\"]([^'\\\"]+)['\\\"]")
+                    .findAll(page).map { it.groupValues[1] }.toMutableList()
                 conn.disconnect()
+
+                // Read-only fingerprinting: inspect the router's own public JS resources for
+                // explicit hardware/model identifiers. Never infer a precise model from vendor alone.
+                val resourceFingerprint = StringBuilder()
+                (scriptPaths + listOf("/js/util.js")).distinct().take(8).forEach { path ->
+                    try {
+                        val resource = (URL(finalUrl, path).openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 2500
+                            readTimeout = 3500
+                            instanceFollowRedirects = true
+                            useCaches = false
+                        }
+                        if (resource.responseCode in 200..399) {
+                            resourceFingerprint.append(
+                                resource.inputStream.bufferedReader().use { it.readText().take(150000) }
+                            ).append(' ')
+                        }
+                        resource.disconnect()
+                    } catch (_: Exception) { }
+                }
 
                 val title = Regex("(?is)<title[^>]*>(.*?)</title>")
                     .find(page)?.groupValues?.getOrNull(1)
                     ?.replace(Regex("\\s+"), " ")?.trim()?.take(70)
 
-                val fingerprint = (title.orEmpty() + " " + page + " " + server.orEmpty()).lowercase()
+                val fingerprint = (title.orEmpty() + " " + page + " " + server.orEmpty() + " " + resourceFingerprint).lowercase()
                 // Huawei HG531-family login page fingerprint. Do not label a generic Huawei page as HG531.
                 detectedModel = when {
                     fingerprint.contains("hg531") -> "Huawei HG531 V1"
