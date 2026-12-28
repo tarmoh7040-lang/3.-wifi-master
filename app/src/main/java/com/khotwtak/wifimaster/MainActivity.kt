@@ -182,6 +182,9 @@ class MainActivity : Activity() {
             addView(button("تسجيل الدخول إلى الراوتر").apply {
                 setOnClickListener { showRouterLoginDialog() }
             })
+            addView(button("تشخيص صفحة دخول الراوتر (بدون كلمة مرور)").apply {
+                setOnClickListener { diagnoseRouterLoginPage() }
+            })
         })
 
         root.addView(card().apply {
@@ -374,6 +377,73 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
+
+    private fun diagnoseRouterLoginPage() {
+        val host = gateway
+        routerStatusText.text = "جارٍ فحص صفحة الدخول دون إرسال بيانات..."
+        thread {
+            val report = StringBuilder()
+            var foundPage = false
+            val schemes = listOf("https", "http")
+            for (scheme in schemes) {
+                try {
+                    val pageUrl = URL("$scheme://$host/")
+                    val connection = pageUrl.openConnection() as HttpURLConnection
+                    connection.connectTimeout = 4500
+                    connection.readTimeout = 6000
+                    connection.instanceFollowRedirects = true
+                    connection.useCaches = false
+                    connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+                    val code = connection.responseCode
+                    val html = (if (code in 200..399) connection.inputStream else connection.errorStream)
+                        ?.bufferedReader()?.use { it.readText().take(250000) }.orEmpty()
+                    val finalUrl = connection.url
+                    val contentType = connection.contentType.orEmpty()
+                    connection.disconnect()
+                    if (html.isBlank()) {
+                        report.append("$scheme:// — HTTP $code، لا يوجد محتوى مقروء.\\n")
+                        continue
+                    }
+                    foundPage = true
+                    val title = Regex("(?is)<title[^>]*>(.*?)</title>").find(html)
+                        ?.groupValues?.getOrNull(1)?.replace(Regex("\\s+"), " ")?.trim()?.take(80) ?: "غير موجود"
+                    val formActions = Regex("(?is)<form\\b([^>]*)>").findAll(html).map {
+                        Regex("(?i)action\\s*=\\s*['\\\"]([^'\\\"]*)['\\\"]")
+                            .find(it.groupValues[1])?.groupValues?.getOrNull(1) ?: "(بدون action)"
+                    }.take(5).toList()
+                    val scripts = Regex("(?is)<script\\b[^>]*src\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]")
+                        .findAll(html).map { it.groupValues[1] }.take(12).toList()
+                    val markers = listOf("login.cgi", "challange", "challenge", "Username", "Password", "SessionID")
+                        .filter { html.contains(it, true) }
+                    report.append("$scheme:// — HTTP $code\\n")
+                    report.append("العنوان: $title\\n")
+                    report.append("نوع المحتوى: $contentType\\n")
+                    report.append("النماذج: ${if (formActions.isEmpty()) "لا يوجد form ظاهر" else formActions.joinToString("، ")}\\n")
+                    report.append("مؤشرات الصفحة: ${if (markers.isEmpty()) "لم تظهر" else markers.joinToString("، ")}\\n")
+                    report.append("ملفات JavaScript: ${if (scripts.isEmpty()) "لا توجد ملفات خارجية" else scripts.joinToString("، ")}\\n")
+                    report.append("الرابط النهائي: $finalUrl\\n\\n")
+                    break
+                } catch (e: Exception) {
+                    report.append("$scheme:// — تعذر الفحص: ${e.javaClass.simpleName}\\n")
+                }
+            }
+            if (!foundPage) report.append("لم يتمكن التطبيق من قراءة صفحة الراوتر عبر HTTP أو HTTPS.\\n")
+            report.append("\\nلم يتم إرسال اسم المستخدم أو كلمة المرور، ولم يتم تغيير أي إعداد.")
+            runOnUiThread {
+                routerStatusText.text = "انتهى تشخيص صفحة الدخول."
+                AlertDialog.Builder(this)
+                    .setTitle("نتيجة تشخيص الراوتر")
+                    .setMessage(report.toString())
+                    .setPositiveButton("حسنًا", null)
+                    .setNeutralButton("نسخ التقرير") { _, _ ->
+                        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("WiFi Master Router Diagnostic", report.toString()))
+                        Toast.makeText(this, "تم نسخ التقرير", Toast.LENGTH_SHORT).show()
+                    }
+                    .show()
+            }
+        }
+    }
 
     private fun loginToHuaweiRouter(user: String, pass: String) {
         val host = gateway
