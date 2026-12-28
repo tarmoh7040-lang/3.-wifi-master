@@ -280,6 +280,22 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun decodeHtmlEntities(input: String): String {
+        return Regex("&#(x[0-9a-fA-F]+|[0-9]+);").replace(input) { match ->
+            try {
+                val token = match.groupValues[1]
+                val codePoint = if (token.startsWith("x", true)) {
+                    token.substring(1).toInt(16)
+                } else {
+                    token.toInt(10)
+                }
+                String(Character.toChars(codePoint))
+            } catch (_: Exception) {
+                match.value
+            }
+        }
+    }
+
     private fun testRouterConnection() {
         val target = gateway
         if (target == "غير متاح") {
@@ -335,11 +351,12 @@ class MainActivity : Activity() {
                     } catch (_: Exception) { }
                 }
 
-                val title = Regex("(?is)<title[^>]*>(.*?)</title>")
+                val rawTitle = Regex("(?is)<title[^>]*>(.*?)</title>")
                     .find(page)?.groupValues?.getOrNull(1)
-                    ?.replace(Regex("\\s+"), " ")?.trim()?.take(70)
-
-                val fingerprint = (title.orEmpty() + " " + page + " " + server.orEmpty() + " " + resourceFingerprint).lowercase()
+                val title = decodeHtmlEntities(rawTitle.orEmpty())
+                    .replace(Regex("\\s+"), " ").trim().take(70)
+                val decodedPage = decodeHtmlEntities(page)
+                val fingerprint = (title + " " + decodedPage + " " + server.orEmpty() + " " + resourceFingerprint).lowercase()
                 // Huawei HG531-family login page fingerprint. Do not label a generic Huawei page as HG531.
                 detectedModel = RouterProfiles.detect(fingerprint)?.displayName
                 message = when (code) {
