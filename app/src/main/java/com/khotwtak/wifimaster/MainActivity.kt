@@ -302,15 +302,16 @@ class MainActivity : Activity() {
                     ?.replace(Regex("\\s+"), " ")?.trim()?.take(70)
 
                 val fingerprint = (title.orEmpty() + " " + page + " " + server.orEmpty()).lowercase()
+                // Huawei HG531-family login page fingerprint. Do not label a generic Huawei page as HG531.
                 detectedModel = when {
                     fingerprint.contains("hg531") -> "Huawei HG531 V1"
                     fingerprint.contains("hg560") -> "Huawei HG560 V1"
                     fingerprint.contains("hg532") -> "Huawei HG532"
-                    fingerprint.contains("huawei") -> "Huawei (يلزم تأكيد الموديل)"
-                    fingerprint.contains("zte") || fingerprint.contains("zxhn") -> "ZTE (يلزم تأكيد الموديل)"
+                    fingerprint.contains("zxhn") || fingerprint.contains("zte") -> "ZTE (يلزم تأكيد الموديل)"
                     fingerprint.contains("tp-link") || fingerprint.contains("tplink") -> "TP-Link (يلزم تأكيد الموديل)"
                     fingerprint.contains("d-link") || fingerprint.contains("dlink") -> "D-Link (يلزم تأكيد الموديل)"
                     fingerprint.contains("nokia") -> "Nokia (يلزم تأكيد الموديل)"
+                    fingerprint.contains("huawei") || (fingerprint.contains("login.cgi") && fingerprint.contains("txt_username") && fingerprint.contains("txt_password")) -> "Huawei (الموديل غير محسوم)"
                     else -> null
                 }
                 message = when (code) {
@@ -513,12 +514,18 @@ class MainActivity : Activity() {
                         passwordHashHex.toByteArray(Charsets.UTF_8),
                         android.util.Base64.NO_WRAP
                     )
-                    val cookies = listOf(
-                        "FirstMenu=Admin_0",
-                        "SecondMenu=Admin_0_0",
-                        "ThirdMenu=Admin_0_0_0",
-                        "Language=en"
-                    ).joinToString("; ")
+                    // Keep cookies received from the router's initial GET. Add the menu/language
+                    // cookies through CookieManager so they do not overwrite the router session cookie.
+                    val routerUri = entryUrl.toURI()
+                    listOf(
+                        HttpCookie("FirstMenu", "Admin_0"),
+                        HttpCookie("SecondMenu", "Admin_0_0"),
+                        HttpCookie("ThirdMenu", "Admin_0_0_0"),
+                        HttpCookie("Language", "en")
+                    ).forEach { cookie ->
+                        cookie.path = "/"
+                        routerLoginCookies.cookieStore.add(routerUri, cookie)
+                    }
                     val login = (URL("$base/index/login.cgi").openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
                         connectTimeout = 6000
@@ -528,12 +535,16 @@ class MainActivity : Activity() {
                         doOutput = true
                         setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
                         setRequestProperty("Referer", entryUrl.toString())
-                        setRequestProperty("Cookie", cookies)
                         setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
                         setRequestProperty("Accept", "*/*")
                     }
-                    val postBody = "Username=" + URLEncoder.encode(user, "UTF-8") +
-                        "&Password=" + URLEncoder.encode(passwordProof, "UTF-8")
+                    val csrf = Regex("(?is)(?:var\\s+csrf_token\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]|name\\s*=\\s*['\\\"]csrf_token['\\\"][^>]*value\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"])")
+                        .find(entryBody)?.let { it.groupValues[1].ifBlank { it.groupValues[2] } }
+                    val postBody = buildString {
+                        append("Username=").append(URLEncoder.encode(user, "UTF-8"))
+                        append("&Password=").append(URLEncoder.encode(passwordProof, "UTF-8"))
+                        if (!csrf.isNullOrBlank()) append("&csrf_token=").append(URLEncoder.encode(csrf, "UTF-8"))
+                    }
                     login.outputStream.use { it.write(postBody.toByteArray(Charsets.UTF_8)) }
                     val loginCode = login.responseCode
                     val loginBody = (if (loginCode in 200..399) login.inputStream else login.errorStream)
