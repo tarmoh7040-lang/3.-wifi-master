@@ -578,8 +578,42 @@ class MainActivity : Activity() {
                     val validMarker = loginBody.contains("var pageName = '/html/content.asp'", true)
                     val invalidMarker = loginBody.contains("var pageName = '/'", true)
                     if (loginCode == 200 && validMarker) {
-                        routerSessionBase = base
-                        outcome = "تم تأكيد استجابة الدخول من الراوتر. جارٍ التحقق من صفحة الإدارة."
+                        // A login marker alone is not proof of an authenticated session.
+                        // Request the protected admin page using the same CookieManager session.
+                        val admin = (URL("$base/html/content.asp").openConnection() as HttpURLConnection).apply {
+                            requestMethod = "GET"
+                            connectTimeout = 6000
+                            readTimeout = 9000
+                            instanceFollowRedirects = false
+                            useCaches = false
+                            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+                            setRequestProperty("Referer", "$base/")
+                        }
+                        val adminCode = admin.responseCode
+                        val adminUrl = admin.url.toString()
+                        val adminBody = (if (adminCode in 200..399) admin.inputStream else admin.errorStream)
+                            ?.bufferedReader()?.use { it.readText().take(250000) }.orEmpty()
+                        admin.disconnect()
+                        val adminTitle = Regex("(?is)<title[^>]*>(.*?)</title>")
+                            .find(adminBody)?.groupValues?.getOrNull(1)
+                            ?.replace(Regex("\\s+"), " ")?.trim()?.take(80)
+                        val looksLikeLogin = adminUrl.contains("login", true) ||
+                            adminBody.contains("txt_Username", true) ||
+                            adminBody.contains("login.cgi", true)
+                        if (adminCode in 200..299 && adminBody.isNotBlank() && !looksLikeLogin) {
+                            routerSessionBase = base
+                            val modelMatch = Regex("(?i)\\bHG\\s*[-_]?(531|560|532|630|633)\\b").find(adminBody)
+                            val modelFromAdmin = modelMatch?.value?.replace(Regex("\\s+"), " ")
+                            if (!modelFromAdmin.isNullOrBlank()) {
+                                selectedModel = if (modelFromAdmin.contains("531")) "Huawei HG531 V1" else "Huawei $modelFromAdmin"
+                                modelWasChosenManually = false
+                            }
+                            outcome = "تم التحقق من فتح صفحة الإدارة بنجاح (HTTP $adminCode)." +
+                                (adminTitle?.let { " عنوان الصفحة: $it." } ?: "") +
+                                (modelFromAdmin?.let { " الموديل الظاهر: $it." } ?: " لم يظهر اسم الموديل في الصفحة.")
+                        } else {
+                            outcome = "استجابة تسجيل الدخول بدت ناجحة، لكن تعذر إثبات فتح صفحة الإدارة. HTTP $adminCode، الرابط: $adminUrl."
+                        }
                     } else if (loginCode == 200 && invalidMarker) {
                         outcome = "الراوتر رفض بيانات الدخول أو صلاحية الحساب. لم يتم تأكيد الجلسة."
                     } else {
