@@ -463,9 +463,25 @@ class MainActivity : Activity() {
                     foundPage = true
                     val title = Regex("(?is)<title[^>]*>(.*?)</title>").find(html)
                         ?.groupValues?.getOrNull(1)?.replace(Regex("\\s+"), " ")?.trim()?.take(80) ?: "غير موجود"
-                    val formActions = Regex("(?is)<form\\b([^>]*)>").findAll(html).map {
-                        Regex("(?i)action\\s*=\\s*['\\\"]([^'\\\"]*)['\\\"]")
-                            .find(it.groupValues[1])?.groupValues?.getOrNull(1) ?: "(بدون action)"
+                    val formTags = Regex("(?is)<form\\b([^>]*)>").findAll(html).take(5).toList()
+                    val formActions = formTags.map { form ->
+                        val attrs = form.groupValues[1]
+                        val action = Regex("(?i)action\\s*=\\s*['\\\"]([^'\\\"]*)['\\\"]")
+                            .find(attrs)?.groupValues?.getOrNull(1) ?: "(بدون action)"
+                        val method = Regex("(?i)method\\s*=\\s*['\\\"]([^'\\\"]*)['\\\"]")
+                            .find(attrs)?.groupValues?.getOrNull(1) ?: "GET"
+                        "$method $action"
+                    }
+                    val inputFields = Regex("(?is)<input\\b([^>]*)>").findAll(html).take(30).map { match ->
+                        val attrs = match.groupValues[1]
+                        fun attr(name: String) = Regex("(?i)$name\\s*=\\s*['\\\"]([^'\\\"]*)['\\\"]")
+                            .find(attrs)?.groupValues?.getOrNull(1)
+                        "type=${attr("type") ?: "text"} name=${attr("name") ?: "(بدون name)"}" +
+                            (attr("id")?.let { " id=$it" } ?: "")
+                    }.toList()
+                    val formEvents = Regex("(?is)<form\\b[^>]*>").findAll(html).mapNotNull { tag ->
+                        Regex("(?i)onsubmit\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]")
+                            .find(tag.value)?.groupValues?.get(1)
                     }.take(5).toList()
                     val scripts = Regex("(?is)<script\\b[^>]*src\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]")
                         .findAll(html).map { it.groupValues[1] }.take(12).toList()
@@ -474,7 +490,9 @@ class MainActivity : Activity() {
                     report.append("$scheme:// — HTTP $code\n")
                     report.append("العنوان: $title\n")
                     report.append("نوع المحتوى: $contentType\n")
-                    report.append("النماذج: ${if (formActions.isEmpty()) "لا يوجد form ظاهر" else formActions.joinToString("، ")}\n")
+                    report.append("النماذج: ${if (formActions.isEmpty()) "لا يوجد form ظاهر" else formActions.joinToString("، ")}\\n")
+                    report.append("حقول النماذج دون قيم: ${if (inputFields.isEmpty()) "لا توجد" else inputFields.joinToString(" | ")}\\n")
+                    if (formEvents.isNotEmpty()) report.append("أحداث النموذج: ${formEvents.joinToString(" | ")}\\n")
                     report.append("مؤشرات الصفحة: ${if (markers.isEmpty()) "لم تظهر" else markers.joinToString("، ")}\n")
                     report.append("ملفات JavaScript: ${if (scripts.isEmpty()) "لا توجد ملفات خارجية" else scripts.joinToString("، ")}\n")
                     val inlineScripts = Regex("(?is)<script\\b(?![^>]*src=)[^>]*>(.*?)</script>").findAll(html)
@@ -484,6 +502,17 @@ class MainActivity : Activity() {
                     if (inlineHits.isNotEmpty()) {
                         report.append("مقتطفات من JavaScript داخل الصفحة:\n")
                         inlineHits.forEach { report.append(it.trim().take(220)).append('\n') }
+                    }
+                    val loginFunction = Regex("(?is)function\\s+checklogin\\s*\\(").find(html)
+                    if (loginFunction != null) {
+                        val start = loginFunction.range.first
+                        val end = (start + 6500).coerceAtMost(html.length)
+                        val excerpt = html.substring(start, end)
+                            .replace(Regex("(?is)(_sessionTmpToken\\s*=\\s*['\\\"])[^'\\\"]+(['\\\"])"), "$1[REDACTED]$2")
+                        report.append("مقتطف دالة checklogin حتى 6500 حرف (قيمة رمز الجلسة محجوبة):\\n")
+                        report.append(excerpt).append("\\n")
+                    } else {
+                        report.append("تعريف checklogin غير موجود في HTML الأولي.\\n")
                     }
                     val scriptPaths = (scripts + listOf("/js/util.js", "/lang/footer.res")).distinct().take(5)
                     for (scriptPath in scriptPaths) {
