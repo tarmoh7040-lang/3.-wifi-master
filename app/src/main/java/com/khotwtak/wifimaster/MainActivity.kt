@@ -625,7 +625,12 @@ class MainActivity : Activity() {
             } finally {
                 CookieHandler.setDefault(previousHandler)
             }
-            runOnUiThread { routerStatusText.text = "حالة الراوتر: $outcome" }
+            runOnUiThread {
+                routerStatusText.text = "حالة الراوتر: $outcome"
+                if (!modelWasChosenManually && selectedModel.startsWith("Huawei HG")) {
+                    modelText.text = "الموديل: $selectedModel"
+                }
+            }
         }
     }
 
