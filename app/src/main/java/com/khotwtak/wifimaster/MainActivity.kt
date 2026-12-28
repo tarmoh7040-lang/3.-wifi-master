@@ -603,7 +603,7 @@ class MainActivity : Activity() {
                         if (adminCode in 200..299 && adminBody.isNotBlank() && !looksLikeLogin) {
                             routerSessionBase = base
                             // Inspect router-provided read-only status/device/system links.
-                            val navTargets = Regex("(?is)<a\\b[^>]*href\\s*=\\s*['\\"]([^'\\"]+)['\\"][^>]*>(.*?)</a>")
+                            val navTargets = Regex("""(?is)<a\b[^>]*href\s*=\s*['"]([^'"]+)['"][^>]*>(.*?)</a>""")
                                 .findAll(adminBody)
                                 .mapNotNull { match ->
                                     val href = match.groupValues[1]
