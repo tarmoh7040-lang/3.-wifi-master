@@ -503,17 +503,35 @@ class MainActivity : Activity() {
                         report.append("مقتطفات من JavaScript داخل الصفحة:\n")
                         inlineHits.forEach { report.append(it.trim().take(220)).append('\n') }
                     }
-                    val loginFunction = Regex("(?is)function\\s+checklogin\\s*\\(").find(html)
-                    if (loginFunction != null) {
-                        val start = loginFunction.range.first
-                        val end = (start + 6500).coerceAtMost(html.length)
-                        val excerpt = html.substring(start, end)
-                            .replace(Regex("(?is)(_sessionTmpToken\\s*=\\s*['\\\"])[^'\\\"]+(['\\\"])"), "$1[REDACTED]$2")
-                        report.append("مقتطف دالة checklogin حتى 6500 حرف (قيمة رمز الجلسة محجوبة):\\n")
-                        report.append(excerpt).append("\\n")
-                    } else {
-                        report.append("تعريف checklogin غير موجود في HTML الأولي.\\n")
+                    // Search the entire landing page for login-flow call sites rather than
+                    // truncating at the first checklogin() helper. Never emit input values or tokens.
+                    val loginMarkers = listOf("Frm_Password", "Frm_Username", "LoginId", "webSubmitForm",
+                        "CreateNewSubmitForm", "addParameter", "_sessionTmpToken", "sha256", "submitForm")
+                    val emittedRanges = mutableListOf<IntRange>()
+                    loginMarkers.forEach { marker ->
+                        var from = 0
+                        var count = 0
+                        while (count < 3) {
+                            val hit = html.indexOf(marker, from, ignoreCase = true)
+                            if (hit < 0) break
+                            val left = (hit - 650).coerceAtLeast(0)
+                            val right = (hit + 1150).coerceAtMost(html.length)
+                            val range = left..right
+                            if (emittedRanges.none { it.first <= range.last && range.first <= it.last }) {
+                                emittedRanges.add(range)
+                                var excerpt = html.substring(left, right)
+                                excerpt = excerpt
+                                    .replace(Regex("(?is)(_sessionTmpToken\\s*=\\s*['\\\"])[^'\\\"]+(['\\\"])"), "$1[REDACTED]$2")
+                                    .replace(Regex("(?is)(<input\\b[^>]*\\bvalue\\s*=\\s*['\\\"])[^'\\\"]*(['\\\"][^>]*>)"), "$1[VALUE REDACTED]$2")
+                                    .replace(Regex("(?i)(Frm_Password\\s*[,=:]\\s*['\\\"])[^'\\\"]+"), "$1[REDACTED]")
+                                report.append("سياق كود الدخول حول $marker:\\n")
+                                report.append(excerpt).append("\\n---\\n")
+                            }
+                            from = hit + marker.length
+                            count++
+                        }
                     }
+                    if (emittedRanges.isEmpty()) report.append("لم تظهر مواضع كود الدخول المحددة في HTML.\\n")
                     val scriptPaths = (scripts + listOf("/js/util.js", "/lang/footer.res")).distinct().take(5)
                     for (scriptPath in scriptPaths) {
                         try {
