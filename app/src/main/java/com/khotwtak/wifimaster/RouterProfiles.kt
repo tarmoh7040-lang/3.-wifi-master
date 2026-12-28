@@ -31,7 +31,7 @@ enum class RouterCapability {
 object RouterProfiles {
     val all = listOf(
         RouterProfile("zte-h168n-v35-orange", "ZTE ZXHN H168N V3.5 (Orange)", "ZTE",
-            listOf("zxhn h168n", "h168n v3.5", "v3.5.0_eg0_t8"),
+            listOf("h168n v3.5", "v3.5.0_eg0_t8"),
             LoginMode.JAVASCRIPT_OR_FIRMWARE_SPECIFIC,
             setOf(RouterCapability.LOCAL_REACHABILITY, RouterCapability.DEVICE_INFORMATION)),
         RouterProfile("zte-h168n", "ZTE ZXHN H168N", "ZTE",
@@ -73,7 +73,7 @@ object RouterProfiles {
         // Prefer exact device/firmware fingerprints over broad vendor matches.
         return all.firstOrNull { profile ->
             profile.id == "zte-h168n-v35-orange" &&
-                profile.fingerprints.any(value::contains)
+                profile.fingerprints.any { value.contains(it) }
         } ?: all.drop(1).firstOrNull { profile ->
             profile.fingerprints.any(value::contains)
         }
