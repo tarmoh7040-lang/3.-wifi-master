@@ -602,19 +602,24 @@ class MainActivity : Activity() {
                             adminBody.contains("login.cgi", true)
                         if (adminCode in 200..299 && adminBody.isNotBlank() && !looksLikeLogin) {
                             routerSessionBase = base
-                            // Inspect router-provided read-only status/device/system links.
-                            val navTargets = Regex("""(?is)<a\b[^>]*href\s*=\s*['"]([^'"]+)['"][^>]*>(.*?)</a>""")
+                            // Huawei pages may be framesets or JS-driven menus rather than normal anchors.
+                            // Collect same-router href/src targets and fetch only read-only page/script resources.
+                            val resourceTargets = Regex("""(?is)(?:href|src)\s*=\s*['"]([^'"]+)['"]""")
                                 .findAll(adminBody)
-                                .mapNotNull { match ->
-                                    val href = match.groupValues[1]
-                                    val label = match.groupValues[2].replace(Regex("<[^>]+>"), " ").trim()
-                                    if (Regex("(?i)status|device|system|info|wlan|wireless|version|about").containsMatchIn(href + " " + label) &&
-                                        !href.startsWith("javascript:", true) && !href.startsWith("#")) href to label else null
-                                }.distinctBy { it.first }.take(10).toList()
+                                .map { it.groupValues[1].trim() }
+                                .filter { it.isNotBlank() && !it.startsWith("#") &&
+                                    !it.startsWith("javascript:", true) && !it.startsWith("data:", true) }
+                                .distinct()
+                                .filter { target ->
+                                    Regex("(?i)status|device|system|info|wlan|wireless|version|about|content|menu|frame|main|home|\\.js(?:\\?|$)")
+                                        .containsMatchIn(target)
+                                }.take(18).toList()
                             val infoPages = StringBuilder(adminBody)
-                            navTargets.forEach { (href, _) ->
+                            var fetchedResources = 0
+                            resourceTargets.forEach { target ->
                                 try {
-                                    val infoUrl = URL(URL("$base/"), href)
+                                    val infoUrl = URL(URL("$base/"), target)
+                                    if (infoUrl.host != URL(base).host) return@forEach
                                     val infoConn = (infoUrl.openConnection() as HttpURLConnection).apply {
                                         requestMethod = "GET"
                                         connectTimeout = 3500
@@ -622,11 +627,13 @@ class MainActivity : Activity() {
                                         instanceFollowRedirects = true
                                         useCaches = false
                                         setRequestProperty("Referer", "$base/html/content.asp")
+                                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
                                     }
                                     if (infoConn.responseCode in 200..299) {
-                                        infoPages.append(' ').append(
+                                        infoPages.append('\n').append(
                                             infoConn.inputStream.bufferedReader().use { it.readText().take(100000) }
                                         )
+                                        fetchedResources++
                                     }
                                     infoConn.disconnect()
                                 } catch (_: Exception) { }
@@ -644,7 +651,7 @@ class MainActivity : Activity() {
                                 (adminTitle?.let { " عنوان الصفحة: $it." } ?: "") +
                                 (modelFromAdmin?.let { " الموديل المكتشف: $it." } ?: " لم يظهر اسم الموديل في صفحات المعلومات المقروءة.") +
                                 (firmwareInfo?.let { " إصدار/معرّف محتمل: $it." } ?: "") +
-                                " تم فحص ${navTargets.size} روابط معلومات للقراءة فقط."
+                                " تم فحص ${fetchedResources} من ${resourceTargets.size} موارد معلومات/إطارات/JavaScript للقراءة فقط."
                         } else {
                             outcome = "استجابة تسجيل الدخول بدت ناجحة، لكن تعذر إثبات فتح صفحة الإدارة. HTTP $adminCode، الرابط: $adminUrl."
                         }
