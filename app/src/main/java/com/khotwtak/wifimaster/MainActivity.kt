@@ -644,7 +644,7 @@ class MainActivity : Activity() {
                                 (adminTitle?.let { " عنوان الصفحة: $it." } ?: "") +
                                 (modelFromAdmin?.let { " الموديل المكتشف: $it." } ?: " لم يظهر اسم الموديل في صفحات المعلومات المقروءة.") +
                                 (firmwareInfo?.let { " إصدار/معرّف محتمل: $it." } ?: "") +
-                                " تم فحص \${navTargets.size} روابط معلومات للقراءة فقط."
+                                " تم فحص ${navTargets.size} روابط معلومات للقراءة فقط."
                         } else {
                             outcome = "استجابة تسجيل الدخول بدت ناجحة، لكن تعذر إثبات فتح صفحة الإدارة. HTTP $adminCode، الرابط: $adminUrl."
                         }
