@@ -203,7 +203,7 @@ class MainActivity : Activity() {
 
         root.addView(card().apply {
             addView(text("حول التطبيق", 19f, Color.WHITE, true))
-            addView(text("WiFi Master • الإصدار 0.5.0", 13f, pale))
+            addView(text("WiFi Master • الإصدار 0.7.0", 13f, pale))
             addView(text("صنع بواسطة طارق أبو عبادي", 17f, cyan, true).apply {
                 gravity = Gravity.CENTER
                 setPadding(0, dp(14), 0, dp(5))
@@ -267,6 +267,7 @@ class MainActivity : Activity() {
         routerStatusText.text = "حالة الراوتر: جارٍ اختبار الاتصال..."
         thread {
             var message: String
+            var detectedModel: String? = null
             try {
                 val conn = (URL("http://$target/").openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
@@ -289,7 +290,7 @@ class MainActivity : Activity() {
                     ?.replace(Regex("\\s+"), " ")?.trim()?.take(70)
 
                 val fingerprint = (title.orEmpty() + " " + page + " " + server.orEmpty()).lowercase()
-                val detectedModel = when {
+                detectedModel = when {
                     fingerprint.contains("hg531") -> "Huawei HG531 V1"
                     fingerprint.contains("hg560") -> "Huawei HG560 V1"
                     fingerprint.contains("hg532") -> "Huawei HG532"
