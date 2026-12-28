@@ -21,6 +21,10 @@ import android.widget.*
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.CookieManager
+import java.net.CookieHandler
+import java.net.CookiePolicy
+import java.net.URLEncoder
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
@@ -41,6 +45,8 @@ class MainActivity : Activity() {
     private var modelWasChosenManually = false
     private val prefs by lazy { getSharedPreferences("wifi_master_settings", Context.MODE_PRIVATE) }
     private var toneGenerator: ToneGenerator? = null
+    private var routerSessionBase: String? = null
+    private var routerLoginCookies = CookieManager().apply { setCookiePolicy(CookiePolicy.ACCEPT_ALL) }
 
     private val routerModels = arrayOf(
         "Huawei HG531 V1",
@@ -173,6 +179,9 @@ class MainActivity : Activity() {
             addView(button("اختبار الاتصال المحلي بالراوتر").apply {
                 setOnClickListener { testRouterConnection() }
             })
+            addView(button("تسجيل الدخول إلى الراوتر").apply {
+                setOnClickListener { showRouterLoginDialog() }
+            })
         })
 
         root.addView(card().apply {
@@ -203,7 +212,7 @@ class MainActivity : Activity() {
 
         root.addView(card().apply {
             addView(text("حول التطبيق", 19f, Color.WHITE, true))
-            addView(text("WiFi Master • الإصدار 0.7.0", 13f, pale))
+            addView(text("WiFi Master • الإصدار 0.8.0", 13f, pale))
             addView(text("صنع بواسطة طارق أبو عبادي", 17f, cyan, true).apply {
                 gravity = Gravity.CENTER
                 setPadding(0, dp(14), 0, dp(5))
@@ -321,6 +330,162 @@ class MainActivity : Activity() {
                     modelText.text = "لم يتم التعرف تلقائيًا على الموديل؛ اختره يدويًا."
                 }
             }
+        }
+    }
+
+
+    private fun showRouterLoginDialog() {
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(8), dp(18), dp(4))
+        }
+        val username = EditText(this).apply {
+            hint = "اسم المستخدم"
+            setSingleLine(true)
+            setText("user")
+        }
+        val password = EditText(this).apply {
+            hint = "كلمة مرور إدارة الراوتر"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+        }
+        form.addView(username)
+        form.addView(password)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("تسجيل الدخول إلى Huawei HG531 V1")
+            .setMessage("أدخل بيانات إدارة الراوتر التي تستخدمها في المتصفح. لن يحفظ التطبيق كلمة المرور.")
+            .setView(form)
+            .setPositiveButton("تسجيل الدخول", null)
+            .setNegativeButton("إلغاء", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val user = username.text.toString().trim()
+                val pass = password.text.toString()
+                if (user.isBlank() || pass.isBlank()) {
+                    Toast.makeText(this, "اكتب اسم المستخدم وكلمة المرور", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                routerStatusText.text = "جارٍ محاولة تسجيل الدخول محليًا..."
+                loginToHuaweiRouter(user, pass)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun loginToHuaweiRouter(user: String, pass: String) {
+        val host = gateway
+        thread {
+            var outcome = "لم يتمكن التطبيق من قراءة صفحة الدخول."
+            val previousCookieHandler = CookieHandler.getDefault()
+            CookieHandler.setDefault(routerLoginCookies)
+            val candidates = listOf("https://$host/", "http://$host/")
+            for (base in candidates) {
+                try {
+                    routerLoginCookies.cookieStore.removeAll()
+                    val pageConnection = (URL(base).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 5000
+                        readTimeout = 7000
+                        instanceFollowRedirects = true
+                        useCaches = false
+                        setRequestProperty("User-Agent", "WiFiMaster/0.8.0 Android")
+
+                    }
+                    val pageCode = pageConnection.responseCode
+                    val loginPage = (if (pageCode in 200..399) pageConnection.inputStream else pageConnection.errorStream)
+                        ?.bufferedReader()?.use { it.readText().take(300000) }.orEmpty()
+                    val finalPageUrl = pageConnection.url
+                    pageConnection.disconnect()
+
+                    val formMatch = Regex("(?is)<form\\b([^>]*)>(.*?)</form>").find(loginPage)
+                    if (formMatch == null) {
+                        outcome = "تم الوصول عبر $base لكن نموذج الدخول غير ظاهر في HTML؛ قد تعتمد هذه النسخة على JavaScript."
+                        continue
+                    }
+                    val formAttrs = formMatch.groupValues[1]
+                    val formBody = formMatch.groupValues[2]
+                    val action = Regex("(?i)action\\s*=\\s*['\"]([^'\"]*)['\"]")
+                        .find(formAttrs)?.groupValues?.get(1).orEmpty()
+                    val method = Regex("(?i)method\\s*=\\s*['\"]([^'\"]*)['\"]")
+                        .find(formAttrs)?.groupValues?.get(1)?.uppercase() ?: "POST"
+                    if (action.startsWith("javascript:", true)) {
+                        outcome = "صفحة الدخول تستخدم إجراء JavaScript خاصًا بهذا السوفت؛ لم يتم إرسال بيانات الدخول."
+                        continue
+                    }
+                    val targetUrl = URL(finalPageUrl, if (action.isBlank()) finalPageUrl.path else action)
+                    val fields = linkedMapOf<String, String>()
+                    var userFieldSet = false
+                    var passFieldSet = false
+                    val inputRegex = Regex("(?is)<input\\b([^>]*)>")
+                    for (input in inputRegex.findAll(formBody)) {
+                        val attrs = input.groupValues[1]
+                        fun attr(name: String) = Regex("(?i)$name\\s*=\\s*['\"]([^'\"]*)['\"]").find(attrs)?.groupValues?.get(1)
+                        val name = attr("name") ?: continue
+                        val type = attr("type")?.lowercase() ?: "text"
+                        val value = attr("value").orEmpty()
+                        when {
+                            type == "hidden" -> fields[name] = value
+                            type == "password" && !passFieldSet -> { fields[name] = pass; passFieldSet = true }
+                            (type == "text" || type == "email") && !userFieldSet -> {
+                                fields[name] = user
+                                userFieldSet = true
+                            }
+                        }
+                    }
+                    if (!userFieldSet || !passFieldSet) {
+                        outcome = "وجد التطبيق صفحة الدخول، لكن حقولها غير متوافقة مع نموذج Huawei المتوقع. لم يتم إرسال كلمة المرور."
+                        continue
+                    }
+                    val body = fields.entries.joinToString("&") {
+                        URLEncoder.encode(it.key, "UTF-8") + "=" + URLEncoder.encode(it.value, "UTF-8")
+                    }
+                    val response = (targetUrl.openConnection() as HttpURLConnection).apply {
+                        requestMethod = method
+                        connectTimeout = 5000
+                        readTimeout = 8000
+                        instanceFollowRedirects = true
+                        useCaches = false
+                        setRequestProperty("User-Agent", "WiFiMaster/0.8.0 Android")
+                        setRequestProperty("Referer", finalPageUrl.toString())
+
+                        if (requestMethod == "POST") {
+                            doOutput = true
+                            setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                        }
+                    }
+                    if (response.requestMethod == "POST") {
+                        response.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                    } else {
+                        response.disconnect()
+                        outcome = "نموذج الدخول يستخدم GET؛ لم يتم إرسال كلمة المرور في عنوان URL."
+                        continue
+                    }
+                    val responseCode = response.responseCode
+                    val responsePage = (if (responseCode in 200..399) response.inputStream else response.errorStream)
+                        ?.bufferedReader()?.use { it.readText().take(300000) }.orEmpty()
+                    val responseUrl = response.url.toString()
+                    response.disconnect()
+                    val stillLogin = Regex("(?is)<input[^>]*type\\s*=\\s*['\"]password['\"]").containsMatchIn(responsePage) ||
+                        responsePage.contains("Please enter your username and password", true)
+                    val looksInside = responsePage.contains("Device Information", true) ||
+                        responsePage.contains("Logout", true) ||
+                        responsePage.contains("Maintenance", true) ||
+                        responsePage.contains("Advanced", true) ||
+                        responseUrl.contains("/html/", true)
+                    if (responseCode in 200..399 && !stillLogin && looksInside) {
+                        routerSessionBase = base
+                        outcome = "تم تسجيل الدخول بنجاح إلى Huawei HG531 V1. الجلسة محفوظة مؤقتًا داخل التطبيق."
+                        break
+                    } else {
+                        outcome = "وصلنا إلى صفحة الدخول، لكن الراوتر لم يؤكد نجاح تسجيل الدخول. راجع بيانات الدخول أو آلية المصادقة الخاصة بالسوفت."
+                    }
+                } catch (e: Exception) {
+                    outcome = "تعذر إكمال المحاولة عبر $base (\${e.javaClass.simpleName})."
+                }
+            }
+            CookieHandler.setDefault(previousCookieHandler)
+            runOnUiThread { routerStatusText.text = "حالة الراوتر: $outcome" }
         }
     }
 
