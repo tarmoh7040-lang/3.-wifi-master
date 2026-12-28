@@ -307,20 +307,24 @@ class MainActivity : Activity() {
                         ?.bufferedReader()?.use { it.readText().take(250000) }.orEmpty()
                 } catch (_: Exception) { "" }
                 val finalUrl = conn.url
-                val scriptPaths = Regex("(?is)<script\\b[^>]*src\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]")
+                // Collect only same-router public references from the landing page.
+                // This is read-only fingerprinting; no credentials or configuration requests are sent.
+                val resourcePaths = Regex("(?is)(?:<script\\b[^>]*src|<iframe\\b[^>]*src|<frame\\b[^>]*src|<link\\b[^>]*href)\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]")
                     .findAll(page).map { it.groupValues[1] }.toMutableList()
                 conn.disconnect()
 
-                // Read-only fingerprinting: inspect the router's own public JS resources for
-                // explicit hardware/model identifiers. Never infer a precise model from vendor alone.
                 val resourceFingerprint = StringBuilder()
-                (scriptPaths + listOf("/js/util.js")).distinct().take(8).forEach { path ->
+                val inspected = mutableSetOf<String>()
+                (resourcePaths + listOf("/js/util.js", "/js/menu.js", "/html/").distinct()).take(16).forEach { path ->
                     try {
-                        val resource = (URL(finalUrl, path).openConnection() as HttpURLConnection).apply {
+                        val resourceUrl = URL(finalUrl, path)
+                        if (resourceUrl.host != finalUrl.host || !inspected.add(resourceUrl.toString())) return@forEach
+                        val resource = (resourceUrl.openConnection() as HttpURLConnection).apply {
                             connectTimeout = 2500
                             readTimeout = 3500
                             instanceFollowRedirects = true
                             useCaches = false
+                            setRequestProperty("Connection", "close")
                         }
                         if (resource.responseCode in 200..399) {
                             resourceFingerprint.append(
