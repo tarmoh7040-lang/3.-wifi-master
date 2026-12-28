@@ -22,6 +22,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.CookieManager
+import java.net.CookieHandler
 import java.net.CookiePolicy
 import java.net.URLEncoder
 import kotlin.concurrent.thread
@@ -377,6 +378,8 @@ class MainActivity : Activity() {
         val host = gateway
         thread {
             var outcome = "لم يتمكن التطبيق من قراءة صفحة الدخول."
+            val previousCookieHandler = CookieHandler.getDefault()
+            CookieHandler.setDefault(routerLoginCookies)
             val candidates = listOf("https://$host/", "http://$host/")
             for (base in candidates) {
                 try {
@@ -387,7 +390,7 @@ class MainActivity : Activity() {
                         instanceFollowRedirects = true
                         useCaches = false
                         setRequestProperty("User-Agent", "WiFiMaster/0.8.0 Android")
-                        cookieHandler = routerLoginCookies
+
                     }
                     val pageCode = pageConnection.responseCode
                     val loginPage = (if (pageCode in 200..399) pageConnection.inputStream else pageConnection.errorStream)
@@ -445,7 +448,7 @@ class MainActivity : Activity() {
                         useCaches = false
                         setRequestProperty("User-Agent", "WiFiMaster/0.8.0 Android")
                         setRequestProperty("Referer", finalPageUrl.toString())
-                        cookieHandler = routerLoginCookies
+
                         if (requestMethod == "POST") {
                             doOutput = true
                             setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
@@ -481,6 +484,7 @@ class MainActivity : Activity() {
                     outcome = "تعذر إكمال المحاولة عبر $base (\${e.javaClass.simpleName})."
                 }
             }
+            CookieHandler.setDefault(previousCookieHandler)
             runOnUiThread { routerStatusText.text = "حالة الراوتر: $outcome" }
         }
     }
