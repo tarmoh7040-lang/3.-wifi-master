@@ -414,7 +414,7 @@ class MainActivity : Activity() {
                             outcome = "تعذر تحميل صفحة الدخول عبر $base."
                             continue
                         }
-                        routerLoginCookies.cookieStore.add(entryUrl, java.net.HttpCookie("Language", "en"))
+                        routerLoginCookies.cookieStore.add(entryUrl.toURI(), java.net.HttpCookie("Language", "en"))
                         val challengePattern = Regex("(?is)(?:challange|challenge)\\s*[:=]\\s*['\"]([A-Za-z0-9+/=_-]{6,160})['\"]")
                         var challenge = challengePattern.find(loginHtml)?.groupValues?.get(1)
                         if (challenge.isNullOrBlank()) {
