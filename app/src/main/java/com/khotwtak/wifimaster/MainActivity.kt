@@ -4,6 +4,14 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.os.Bundle
 import android.os.SystemClock
+import android.os.Vibrator
+import android.os.VibrationEffect
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.view.MotionEvent
+import android.view.HapticFeedbackConstants
+import android.os.Handler
+import android.os.Looper
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -29,6 +37,8 @@ class MainActivity : Activity() {
 
     private var gateway = "غير متاح"
     private var selectedModel = "لم يتم تحديد الموديل"
+    private val prefs by lazy { getSharedPreferences("wifi_master_settings", Context.MODE_PRIVATE) }
+    private var toneGenerator: ToneGenerator? = null
 
     private val routerModels = arrayOf(
         "Huawei HG531 V1",
@@ -50,13 +60,14 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val splash = installSplashScreen()
-        val splashEndTime = SystemClock.uptimeMillis() + 1800L
+        val splashEndTime = SystemClock.uptimeMillis() + 8000L
         splash.setKeepOnScreenCondition {
             SystemClock.uptimeMillis() < splashEndTime
         }
         super.onCreate(savedInstanceState)
         render()
         refreshNetwork()
+        Handler(Looper.getMainLooper()).postDelayed({ playTone(ToneGenerator.TONE_PROP_ACK) }, 8200L)
     }
 
     private fun render() {
@@ -277,6 +288,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun dp(v: Int): Int =
+    private fun playTone(tone: Int) {\n        if (!prefs.getBoolean("sounds", true)) return\n        try {\n            if (toneGenerator == null) toneGenerator = ToneGenerator(AudioManager.STREAM_MUSIC, 55)\n            toneGenerator?.startTone(tone, 110)\n        } catch (_: Exception) { }\n    }\n\n    override fun onDestroy() {\n        toneGenerator?.release()\n        toneGenerator = null\n        super.onDestroy()\n    }\n\n    private fun dp(v: Int): Int =
         (v * resources.displayMetrics.density).toInt()
 }
