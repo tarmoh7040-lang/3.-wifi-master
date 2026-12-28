@@ -436,7 +436,6 @@ class MainActivity : Activity() {
                                 } catch (_: Exception) { "" }
                                 challengeConn.disconnect()
                                 challenge = challengePattern.find(response)?.groupValues?.get(1)
-                                    ?: Regex("(?i)([A-Za-z0-9]{12,40})").find(response)?.groupValues?.get(1)
                                 if (!challenge.isNullOrBlank()) break
                             }
                         }
@@ -444,9 +443,12 @@ class MainActivity : Activity() {
                             outcome = "تم تحميل صفحة Huawei عبر $base، لكن لم نعثر على قيمة التحدي. لم نرسل كلمة المرور."
                             continue
                         }
-                        val firstHash = java.security.MessageDigest.getInstance("SHA-256")
+                        val firstHashHex = java.security.MessageDigest.getInstance("SHA-256")
                             .digest(pass.toByteArray(Charsets.UTF_8))
-                        val firstHashBase64 = android.util.Base64.encodeToString(firstHash, android.util.Base64.NO_WRAP)
+                            .joinToString("") { "%02x".format(it) }
+                        val firstHashBase64 = android.util.Base64.encodeToString(
+                            firstHashHex.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP
+                        )
                         val passwordProof = java.security.MessageDigest.getInstance("SHA-256")
                             .digest((firstHashBase64 + challenge).toByteArray(Charsets.UTF_8))
                             .joinToString("") { "%02x".format(it) }
