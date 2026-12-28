@@ -416,7 +416,11 @@ class MainActivity : Activity() {
                 }
                 dialog.dismiss()
                 routerStatusText.text = "جارٍ محاولة تسجيل الدخول محليًا..."
-                loginToHuaweiRouter(user, pass)
+                if (selectedModel.contains("Huawei HG531", true)) {
+                    loginToHuaweiRouter(user, pass)
+                } else {
+                    routerStatusText.text = "تم حفظ بيانات المحاولة محليًا فقط. بروتوكول الدخول لهذا الموديل لم يُعتمد بعد؛ لم تُرسل كلمة المرور ولم يتم تغيير أي إعداد."
+                }
             }
         }
         dialog.show()
