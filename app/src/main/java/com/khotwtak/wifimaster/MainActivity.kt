@@ -602,15 +602,49 @@ class MainActivity : Activity() {
                             adminBody.contains("login.cgi", true)
                         if (adminCode in 200..299 && adminBody.isNotBlank() && !looksLikeLogin) {
                             routerSessionBase = base
-                            val modelMatch = Regex("(?i)\\bHG\\s*[-_]?(531|560|532|630|633)\\b").find(adminBody)
+                            // Inspect router-provided read-only status/device/system links.
+                            val navTargets = Regex("(?is)<a\\b[^>]*href\\s*=\\s*['\\"]([^'\\"]+)['\\"][^>]*>(.*?)</a>")
+                                .findAll(adminBody)
+                                .mapNotNull { match ->
+                                    val href = match.groupValues[1]
+                                    val label = match.groupValues[2].replace(Regex("<[^>]+>"), " ").trim()
+                                    if (Regex("(?i)status|device|system|info|wlan|wireless|version|about").containsMatchIn(href + " " + label) &&
+                                        !href.startsWith("javascript:", true) && !href.startsWith("#")) href to label else null
+                                }.distinctBy { it.first }.take(10).toList()
+                            val infoPages = StringBuilder(adminBody)
+                            navTargets.forEach { (href, _) ->
+                                try {
+                                    val infoUrl = URL(URL("$base/"), href)
+                                    val infoConn = (infoUrl.openConnection() as HttpURLConnection).apply {
+                                        requestMethod = "GET"
+                                        connectTimeout = 3500
+                                        readTimeout = 5000
+                                        instanceFollowRedirects = true
+                                        useCaches = false
+                                        setRequestProperty("Referer", "$base/html/content.asp")
+                                    }
+                                    if (infoConn.responseCode in 200..299) {
+                                        infoPages.append(' ').append(
+                                            infoConn.inputStream.bufferedReader().use { it.readText().take(100000) }
+                                        )
+                                    }
+                                    infoConn.disconnect()
+                                } catch (_: Exception) { }
+                            }
+                            val infoText = infoPages.toString()
+                            val modelMatch = Regex("(?i)\\bHG\\s*[-_]?(531|560|532|630|633)\\b").find(infoText)
                             val modelFromAdmin = modelMatch?.value?.replace(Regex("\\s+"), " ")
                             if (!modelFromAdmin.isNullOrBlank()) {
                                 selectedModel = if (modelFromAdmin.contains("531")) "Huawei HG531 V1" else "Huawei $modelFromAdmin"
                                 modelWasChosenManually = false
                             }
+                            val firmwareMatch = Regex("(?i)(?:software|firmware|hardware|product)\\s*(?:version|name|model)?\\s*[:=]\\s*([A-Za-z0-9._-]{3,50})").find(infoText)
+                            val firmwareInfo = firmwareMatch?.groupValues?.getOrNull(1)
                             outcome = "تم التحقق من فتح صفحة الإدارة بنجاح (HTTP $adminCode)." +
                                 (adminTitle?.let { " عنوان الصفحة: $it." } ?: "") +
-                                (modelFromAdmin?.let { " الموديل الظاهر: $it." } ?: " لم يظهر اسم الموديل في الصفحة.")
+                                (modelFromAdmin?.let { " الموديل المكتشف: $it." } ?: " لم يظهر اسم الموديل في صفحات المعلومات المقروءة.") +
+                                (firmwareInfo?.let { " إصدار/معرّف محتمل: $it." } ?: "") +
+                                " تم فحص \${navTargets.size} روابط معلومات للقراءة فقط."
                         } else {
                             outcome = "استجابة تسجيل الدخول بدت ناجحة، لكن تعذر إثبات فتح صفحة الإدارة. HTTP $adminCode، الرابط: $adminUrl."
                         }
