@@ -2,6 +2,7 @@
 package com.khotwtak.wifimaster
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.os.Bundle
 import android.content.Context
 import android.content.Intent
@@ -73,10 +74,15 @@ class MainActivity : Activity() {
 
         root.addView(card().apply {
             addView(text("لوحة الشبكة", 20f, Color.WHITE, true))
-            connectionText = text("جارٍ فحص الاتصال...", 15f, cyan)
+
+            connectionText = text(
+                "جارٍ فحص الاتصال...", 15f, cyan
+            )
             addView(connectionText)
 
-            gatewayText = text("عنوان الراوتر: —", 15f, Color.WHITE)
+            gatewayText = text(
+                "عنوان الراوتر: —", 15f, Color.WHITE
+            )
             addView(gatewayText)
 
             addView(button("اكتشاف الراوتر من جديد").apply {
@@ -120,7 +126,9 @@ class MainActivity : Activity() {
         root.addView(card().apply {
             addView(text("اختبار سرعة الإنترنت", 20f, Color.WHITE, true))
 
-            speedText = text("لم يتم إجراء اختبار بعد", 18f, Color.WHITE, true)
+            speedText = text(
+                "لم يتم إجراء اختبار بعد", 18f, Color.WHITE, true
+            )
             addView(speedText)
 
             addView(button("قياس سرعة التحميل").apply {
@@ -130,7 +138,10 @@ class MainActivity : Activity() {
 
         root.addView(card().apply {
             addView(text("حول التطبيق", 19f, Color.WHITE, true))
-            addView(text("WiFi Master • الإصدار 0.2.0", 13f, pale))
+
+            addView(text(
+                "WiFi Master • الإصدار 0.2.0", 13f, pale
+            ))
 
             addView(text(
                 "صنع بواسطة طارق أبو عبادي",
@@ -141,8 +152,7 @@ class MainActivity : Activity() {
             })
 
             addView(text(
-                "Made by Tarek Apo Abady",
-                13f, pale
+                "Made by Tarek Apo Abady", 13f, pale
             ).apply {
                 gravity = Gravity.CENTER
             })
@@ -173,7 +183,10 @@ class MainActivity : Activity() {
             hint = "مثال: 192.168.1.1"
             setSingleLine(true)
             setPadding(dp(12), dp(12), dp(12), dp(12))
-            setText(gateway.takeIf { it != "غير متاح" } ?: "")
+
+            if (gateway != "غير متاح") {
+                setText(gateway)
+            }
         }
 
         AlertDialog.Builder(this)
@@ -182,9 +195,13 @@ class MainActivity : Activity() {
             .setPositiveButton("حفظ") { _, _ ->
                 val value = input.text.toString().trim()
 
-                if (value.matches(Regex(
-                    "^(?:(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])$"
-                ))) {
+                val valid = value.matches(
+                    Regex(
+                        "^(?:(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])$"
+                    )
+                )
+
+                if (valid) {
                     gateway = value
                     gatewayText.text = "عنوان الراوتر: $gateway"
                 } else {
@@ -199,14 +216,16 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun card() = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(15), dp(14), dp(15), dp(14))
-        setBackgroundColor(panel)
+    private fun card(): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(15), dp(14), dp(15), dp(14))
+            setBackgroundColor(panel)
 
-        val p = LinearLayout.LayoutParams(-1, -2)
-        p.topMargin = dp(14)
-        layoutParams = p
+            val p = LinearLayout.LayoutParams(-1, -2)
+            p.topMargin = dp(14)
+            layoutParams = p
+        }
     }
 
     private fun text(
@@ -214,27 +233,34 @@ class MainActivity : Activity() {
         size: Float,
         color: Int,
         bold: Boolean = false
-    ) = TextView(this).apply {
-        text = value
-        textSize = size
-        setTextColor(color)
+    ): TextView {
+        return TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
 
-        if (bold) {
-            setTypeface(null, android.graphics.Typeface.BOLD)
+            if (bold) {
+                setTypeface(
+                    null,
+                    android.graphics.Typeface.BOLD
+                )
+            }
+
+            setPadding(0, dp(5), 0, dp(5))
         }
-
-        setPadding(0, dp(5), 0, dp(5))
     }
 
-    private fun button(value: String) = Button(this).apply {
-        text = value
-        isAllCaps = false
-        setTextColor(navy)
-        setBackgroundColor(cyan)
+    private fun button(value: String): Button {
+        return Button(this).apply {
+            text = value
+            isAllCaps = false
+            setTextColor(navy)
+            setBackgroundColor(cyan)
 
-        val p = LinearLayout.LayoutParams(-1, -2)
-        p.topMargin = dp(9)
-        layoutParams = p
+            val p = LinearLayout.LayoutParams(-1, -2)
+            p.topMargin = dp(9)
+            layoutParams = p
+        }
     }
 
     private fun refreshNetwork() {
@@ -251,9 +277,11 @@ class MainActivity : Activity() {
             NetworkCapabilities.TRANSPORT_WIFI
         ) == true
 
-        connectionText.text =
-            if (isWifi) "حالة الاتصال: متصل بشبكة Wi-Fi"
-            else "حالة الاتصال: لا يوجد اتصال Wi-Fi"
+        connectionText.text = if (isWifi) {
+            "حالة الاتصال: متصل بشبكة Wi-Fi"
+        } else {
+            "حالة الاتصال: لا يوجد اتصال Wi-Fi"
+        }
 
         val detected = try {
             val process = Runtime.getRuntime().exec("ip route")
@@ -348,6 +376,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun dp(v: Int) =
-        (v * resources.displayMetrics.density).toInt()
+    private fun dp(v: Int): Int {
+        return (v * resources.displayMetrics.density).toInt()
+    }
 }
