@@ -4,6 +4,14 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.os.Bundle
 import android.os.SystemClock
+import android.os.Vibrator
+import android.os.VibrationEffect
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.view.MotionEvent
+import android.view.HapticFeedbackConstants
+import android.os.Handler
+import android.os.Looper
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -29,6 +37,8 @@ class MainActivity : Activity() {
 
     private var gateway = "غير متاح"
     private var selectedModel = "لم يتم تحديد الموديل"
+    private val prefs by lazy { getSharedPreferences("wifi_master_settings", Context.MODE_PRIVATE) }
+    private var toneGenerator: ToneGenerator? = null
 
     private val routerModels = arrayOf(
         "Huawei HG531 V1",
@@ -50,13 +60,14 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val splash = installSplashScreen()
-        val splashEndTime = SystemClock.uptimeMillis() + 1800L
+        val splashEndTime = SystemClock.uptimeMillis() + 8000L
         splash.setKeepOnScreenCondition {
             SystemClock.uptimeMillis() < splashEndTime
         }
         super.onCreate(savedInstanceState)
         render()
         refreshNetwork()
+        Handler(Looper.getMainLooper()).postDelayed({ playTone(ToneGenerator.TONE_PROP_ACK) }, 8200L)
     }
 
     private fun render() {
@@ -129,6 +140,21 @@ class MainActivity : Activity() {
             addView(button("قياس سرعة التحميل").apply {
                 setOnClickListener { runSpeedTest() }
             })
+        })
+
+        root.addView(card().apply {
+            addView(text("إعدادات التأثيرات", 19f, Color.WHITE, true))
+            val soundSwitch = Switch(this@MainActivity).apply {
+                text = "الأصوات"; setTextColor(Color.WHITE)
+                isChecked = prefs.getBoolean("sounds", true)
+                setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("sounds", checked).apply() }
+            }
+            val vibrationSwitch = Switch(this@MainActivity).apply {
+                text = "الاهتزاز عند اللمس"; setTextColor(Color.WHITE)
+                isChecked = prefs.getBoolean("vibration", true)
+                setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("vibration", checked).apply() }
+            }
+            addView(soundSwitch); addView(vibrationSwitch)
         })
 
         root.addView(card().apply {
@@ -212,6 +238,13 @@ class MainActivity : Activity() {
             isAllCaps = false
             setTextColor(navy)
             setBackgroundColor(cyan)
+            setOnTouchListener { view, event ->
+                if (event.action == MotionEvent.ACTION_DOWN) {
+                    if (prefs.getBoolean("vibration", true)) view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    if (prefs.getBoolean("sounds", true)) playTone(ToneGenerator.TONE_PROP_BEEP)
+                }
+                false
+            }
             val p = LinearLayout.LayoutParams(-1, -2)
             p.topMargin = dp(9)
             layoutParams = p
@@ -275,6 +308,20 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun playTone(tone: Int) {
+        if (!prefs.getBoolean("sounds", true)) return
+        try {
+            if (toneGenerator == null) toneGenerator = ToneGenerator(AudioManager.STREAM_MUSIC, 55)
+            toneGenerator?.startTone(tone, 110)
+        } catch (_: Exception) { }
+    }
+
+    override fun onDestroy() {
+        toneGenerator?.release()
+        toneGenerator = null
+        super.onDestroy()
     }
 
     private fun dp(v: Int): Int =
