@@ -297,7 +297,7 @@ class MainActivity : Activity() {
                         ?.bufferedReader()?.use { it.readText().take(250000) }.orEmpty()
                 } catch (_: Exception) { "" }
                 val finalUrl = conn.url
-                val scriptPaths = Regex("(?is)<script\\\\b[^>]*src\\\\s*=\\\\s*['\\\"]([^'\\\"]+)['\\\"]")
+                val scriptPaths = Regex("(?is)<script\\b[^>]*src\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]")
                     .findAll(page).map { it.groupValues[1] }.toMutableList()
                 conn.disconnect()
 
