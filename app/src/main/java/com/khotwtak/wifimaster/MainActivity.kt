@@ -143,6 +143,21 @@ class MainActivity : Activity() {
         })
 
         root.addView(card().apply {
+            addView(text("إعدادات التأثيرات", 19f, Color.WHITE, true))
+            val soundSwitch = Switch(this@MainActivity).apply {
+                text = "الأصوات"; setTextColor(Color.WHITE)
+                isChecked = prefs.getBoolean("sounds", true)
+                setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("sounds", checked).apply() }
+            }
+            val vibrationSwitch = Switch(this@MainActivity).apply {
+                text = "الاهتزاز عند اللمس"; setTextColor(Color.WHITE)
+                isChecked = prefs.getBoolean("vibration", true)
+                setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("vibration", checked).apply() }
+            }
+            addView(soundSwitch); addView(vibrationSwitch)
+        })
+
+        root.addView(card().apply {
             addView(text("حول التطبيق", 19f, Color.WHITE, true))
             addView(text("WiFi Master • الإصدار 0.3.0", 13f, pale))
             addView(text("صنع بواسطة طارق أبو عبادي", 17f, cyan, true).apply {
@@ -223,6 +238,13 @@ class MainActivity : Activity() {
             isAllCaps = false
             setTextColor(navy)
             setBackgroundColor(cyan)
+            setOnTouchListener { view, event ->
+                if (event.action == MotionEvent.ACTION_DOWN) {
+                    if (prefs.getBoolean("vibration", true)) view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    if (prefs.getBoolean("sounds", true)) playTone(ToneGenerator.TONE_PROP_BEEP)
+                }
+                false
+            }
             val p = LinearLayout.LayoutParams(-1, -2)
             p.topMargin = dp(9)
             layoutParams = p
@@ -288,6 +310,20 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun playTone(tone: Int) {\n        if (!prefs.getBoolean("sounds", true)) return\n        try {\n            if (toneGenerator == null) toneGenerator = ToneGenerator(AudioManager.STREAM_MUSIC, 55)\n            toneGenerator?.startTone(tone, 110)\n        } catch (_: Exception) { }\n    }\n\n    override fun onDestroy() {\n        toneGenerator?.release()\n        toneGenerator = null\n        super.onDestroy()\n    }\n\n    private fun dp(v: Int): Int =
+    private fun playTone(tone: Int) {
+        if (!prefs.getBoolean("sounds", true)) return
+        try {
+            if (toneGenerator == null) toneGenerator = ToneGenerator(AudioManager.STREAM_MUSIC, 55)
+            toneGenerator?.startTone(tone, 110)
+        } catch (_: Exception) { }
+    }
+
+    override fun onDestroy() {
+        toneGenerator?.release()
+        toneGenerator = null
+        super.onDestroy()
+    }
+
+    private fun dp(v: Int): Int =
         (v * resources.displayMetrics.density).toInt()
 }
