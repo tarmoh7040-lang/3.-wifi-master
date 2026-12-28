@@ -357,7 +357,13 @@ class MainActivity : Activity() {
                 routerStatusText.text = "حالة الراوتر: $message"
                 if (detectedModel != null && !modelWasChosenManually) {
                     selectedModel = detectedModel
-                    modelText.text = "الموديل المكتشف: $detectedModel"
+                    val isVendorOnly = detectedModel.contains("يلزم تأكيد الموديل") ||
+                        detectedModel.contains("يلزم تأكيد", true)
+                    modelText.text = if (isVendorOnly) {
+                        "الشركة المكتشفة: ZTE — لم يتم تأكيد الموديل الدقيق بعد."
+                    } else {
+                        "الموديل المكتشف تلقائيًا: $detectedModel"
+                    }
                 } else if (detectedModel == null && !modelWasChosenManually) {
                     modelText.text = "لم يتم التعرف تلقائيًا على الموديل؛ اختره يدويًا."
                 }
