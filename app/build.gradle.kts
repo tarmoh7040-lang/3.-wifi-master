@@ -11,8 +11,8 @@ android {
         applicationId = "com.khotwtak.wifimaster"
         minSdk = 23
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.8.0"
+        versionCode = 14
+        versionName = "0.10.2"
     }
 
     compileOptions {

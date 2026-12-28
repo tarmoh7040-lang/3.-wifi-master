@@ -24,6 +24,7 @@ import java.net.URL
 import java.net.CookieManager
 import java.net.CookieHandler
 import java.net.CookiePolicy
+import java.net.HttpCookie
 import java.net.URLEncoder
 import kotlin.concurrent.thread
 
@@ -56,13 +57,23 @@ class MainActivity : Activity() {
         "Huawei DG8045",
         "Huawei HG8245 / GPON",
         "Huawei B315 / B535 (4G)",
-        "ZTE H168N",
+        "ZTE ZXHN H168N V3.5 (Orange)",
+        "ZTE ZXHN H168N V3.1",
+        "ZTE H188A / H298A",
         "ZTE H188A",
         "ZTE H108N / H108L",
         "ZTE F660 / F670 / F680",
         "TP-Link Archer / DSL",
         "Nokia Fiber / GPON",
+        "FiberHome AN5506 / GPON",
+        "Sercomm / Orange",
+        "Arcadyan / ISP Router",
+        "Zyxel DSL / Fiber",
+        "ASUS Router",
+        "Tenda Router",
+        "Mercusys Router",
         "D-Link DSL",
+        "Netis Router",
         "موديل آخر / سوفت معدل"
     )
 
@@ -182,6 +193,9 @@ class MainActivity : Activity() {
             addView(button("تسجيل الدخول إلى الراوتر").apply {
                 setOnClickListener { showRouterLoginDialog() }
             })
+            addView(button("تشخيص صفحة دخول الراوتر (بدون كلمة مرور)").apply {
+                setOnClickListener { diagnoseRouterLoginPage() }
+            })
         })
 
         root.addView(card().apply {
@@ -212,7 +226,7 @@ class MainActivity : Activity() {
 
         root.addView(card().apply {
             addView(text("حول التطبيق", 19f, Color.WHITE, true))
-            addView(text("WiFi Master • الإصدار 0.8.0", 13f, pale))
+            addView(text("WiFi Master • الإصدار 0.10.2", 13f, pale))
             addView(text("صنع بواسطة طارق أبو عبادي", 17f, cyan, true).apply {
                 gravity = Gravity.CENTER
                 setPadding(0, dp(14), 0, dp(5))
@@ -266,6 +280,22 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun decodeHtmlEntities(input: String): String {
+        return Regex("&#(x[0-9a-fA-F]+|[0-9]+);").replace(input) { match ->
+            try {
+                val token = match.groupValues[1]
+                val codePoint = if (token.startsWith("x", true)) {
+                    token.substring(1).toInt(16)
+                } else {
+                    token.toInt(10)
+                }
+                String(Character.toChars(codePoint))
+            } catch (_: Exception) {
+                match.value
+            }
+        }
+    }
+
     private fun testRouterConnection() {
         val target = gateway
         if (target == "غير متاح") {
@@ -290,26 +320,45 @@ class MainActivity : Activity() {
                 val server = conn.getHeaderField("Server")?.take(80)
                 val page = try {
                     (if (code in 200..399) conn.inputStream else conn.errorStream)
-                        ?.bufferedReader()?.use { it.readText().take(5000) }.orEmpty()
+                        ?.bufferedReader()?.use { it.readText().take(250000) }.orEmpty()
                 } catch (_: Exception) { "" }
+                val finalUrl = conn.url
+                // Collect only same-router public references from the landing page.
+                // This is read-only fingerprinting; no credentials or configuration requests are sent.
+                val resourcePaths = Regex("(?is)(?:<script\\b[^>]*src|<iframe\\b[^>]*src|<frame\\b[^>]*src|<link\\b[^>]*href)\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]")
+                    .findAll(page).map { it.groupValues[1] }.toMutableList()
                 conn.disconnect()
 
-                val title = Regex("(?is)<title[^>]*>(.*?)</title>")
-                    .find(page)?.groupValues?.getOrNull(1)
-                    ?.replace(Regex("\\s+"), " ")?.trim()?.take(70)
-
-                val fingerprint = (title.orEmpty() + " " + page + " " + server.orEmpty()).lowercase()
-                detectedModel = when {
-                    fingerprint.contains("hg531") -> "Huawei HG531 V1"
-                    fingerprint.contains("hg560") -> "Huawei HG560 V1"
-                    fingerprint.contains("hg532") -> "Huawei HG532"
-                    fingerprint.contains("huawei") -> "Huawei (يلزم تأكيد الموديل)"
-                    fingerprint.contains("zte") || fingerprint.contains("zxhn") -> "ZTE (يلزم تأكيد الموديل)"
-                    fingerprint.contains("tp-link") || fingerprint.contains("tplink") -> "TP-Link (يلزم تأكيد الموديل)"
-                    fingerprint.contains("d-link") || fingerprint.contains("dlink") -> "D-Link (يلزم تأكيد الموديل)"
-                    fingerprint.contains("nokia") -> "Nokia (يلزم تأكيد الموديل)"
-                    else -> null
+                val resourceFingerprint = StringBuilder()
+                val inspected = mutableSetOf<String>()
+                (resourcePaths + listOf("/js/util.js", "/js/menu.js", "/html/").distinct()).take(16).forEach { path ->
+                    try {
+                        val resourceUrl = URL(finalUrl, path)
+                        if (resourceUrl.host != finalUrl.host || !inspected.add(resourceUrl.toString())) return@forEach
+                        val resource = (resourceUrl.openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 2500
+                            readTimeout = 3500
+                            instanceFollowRedirects = true
+                            useCaches = false
+                            setRequestProperty("Connection", "close")
+                        }
+                        if (resource.responseCode in 200..399) {
+                            resourceFingerprint.append(
+                                resource.inputStream.bufferedReader().use { it.readText().take(150000) }
+                            ).append(' ')
+                        }
+                        resource.disconnect()
+                    } catch (_: Exception) { }
                 }
+
+                val rawTitle = Regex("(?is)<title[^>]*>(.*?)</title>")
+                    .find(page)?.groupValues?.getOrNull(1)
+                val title = decodeHtmlEntities(rawTitle.orEmpty())
+                    .replace(Regex("\\s+"), " ").trim().take(70)
+                val decodedPage = decodeHtmlEntities(page)
+                val fingerprint = (title + " " + decodedPage + " " + server.orEmpty() + " " + resourceFingerprint).lowercase()
+                // Huawei HG531-family login page fingerprint. Do not label a generic Huawei page as HG531.
+                detectedModel = RouterProfiles.detect(fingerprint)?.displayName
                 message = when (code) {
                     in 200..399 -> "الراوتر يستجيب محليًا (HTTP $code)."
                     401, 403 -> "صفحة الراوتر متاحة وتطلب صلاحية دخول (HTTP $code)."
@@ -325,7 +374,13 @@ class MainActivity : Activity() {
                 routerStatusText.text = "حالة الراوتر: $message"
                 if (detectedModel != null && !modelWasChosenManually) {
                     selectedModel = detectedModel
-                    modelText.text = "الموديل المكتشف: $detectedModel"
+                    val isVendorOnly = detectedModel.contains("يلزم تأكيد الموديل") ||
+                        detectedModel.contains("يلزم تأكيد", true)
+                    modelText.text = if (isVendorOnly) {
+                        "الشركة المكتشفة: ZTE — لم يتم تأكيد الموديل الدقيق بعد."
+                    } else {
+                        "الموديل المكتشف تلقائيًا: $detectedModel"
+                    }
                 } else if (detectedModel == null && !modelWasChosenManually) {
                     modelText.text = "لم يتم التعرف تلقائيًا على الموديل؛ اختره يدويًا."
                 }
@@ -352,8 +407,8 @@ class MainActivity : Activity() {
         form.addView(username)
         form.addView(password)
         val dialog = AlertDialog.Builder(this)
-            .setTitle("تسجيل الدخول إلى Huawei HG531 V1")
-            .setMessage("أدخل بيانات إدارة الراوتر التي تستخدمها في المتصفح. لن يحفظ التطبيق كلمة المرور.")
+            .setTitle("تسجيل الدخول إلى الراوتر")
+            .setMessage("أدخل بيانات إدارة الراوتر التي تستخدمها في المتصفح. ستُستخدم لهذه المحاولة فقط ولن يحفظ التطبيق كلمة المرور.")
             .setView(form)
             .setPositiveButton("تسجيل الدخول", null)
             .setNegativeButton("إلغاء", null)
@@ -368,124 +423,333 @@ class MainActivity : Activity() {
                 }
                 dialog.dismiss()
                 routerStatusText.text = "جارٍ محاولة تسجيل الدخول محليًا..."
-                loginToHuaweiRouter(user, pass)
+                if (selectedModel.contains("Huawei HG531", true)) {
+                    loginToHuaweiRouter(user, pass)
+                } else {
+                    routerStatusText.text = "تم حفظ بيانات المحاولة محليًا فقط. بروتوكول الدخول لهذا الموديل لم يُعتمد بعد؛ لم تُرسل كلمة المرور ولم يتم تغيير أي إعداد."
+                }
             }
         }
         dialog.show()
     }
 
+
+    private fun diagnoseRouterLoginPage() {
+        val host = gateway
+        routerStatusText.text = "جارٍ فحص صفحة الدخول دون إرسال بيانات..."
+        thread {
+            val report = StringBuilder()
+            var foundPage = false
+            val schemes = listOf("https", "http")
+            for (scheme in schemes) {
+                try {
+                    val pageUrl = URL("$scheme://$host/")
+                    val connection = pageUrl.openConnection() as HttpURLConnection
+                    connection.connectTimeout = 4500
+                    connection.readTimeout = 6000
+                    connection.instanceFollowRedirects = true
+                    connection.useCaches = false
+                    connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+                    val code = connection.responseCode
+                    val html = (if (code in 200..399) connection.inputStream else connection.errorStream)
+                        ?.bufferedReader()?.use { it.readText().take(250000) }.orEmpty()
+                    val finalUrl = connection.url
+                    val contentType = connection.contentType.orEmpty()
+                    connection.disconnect()
+                    if (html.isBlank()) {
+                        report.append("$scheme:// — HTTP $code، لا يوجد محتوى مقروء.\n")
+                        continue
+                    }
+                    foundPage = true
+                    val title = Regex("(?is)<title[^>]*>(.*?)</title>").find(html)
+                        ?.groupValues?.getOrNull(1)?.replace(Regex("\\s+"), " ")?.trim()?.take(80) ?: "غير موجود"
+                    val formTags = Regex("(?is)<form\\b([^>]*)>").findAll(html).take(5).toList()
+                    val formActions = formTags.map { form ->
+                        val attrs = form.groupValues[1]
+                        val action = Regex("(?i)action\\s*=\\s*['\\\"]([^'\\\"]*)['\\\"]")
+                            .find(attrs)?.groupValues?.getOrNull(1) ?: "(بدون action)"
+                        val method = Regex("(?i)method\\s*=\\s*['\\\"]([^'\\\"]*)['\\\"]")
+                            .find(attrs)?.groupValues?.getOrNull(1) ?: "GET"
+                        "$method $action"
+                    }
+                    val inputFields = Regex("(?is)<input\\b([^>]*)>").findAll(html).take(30).map { match ->
+                        val attrs = match.groupValues[1]
+                        fun attr(name: String) = Regex("(?i)$name\\s*=\\s*['\\\"]([^'\\\"]*)['\\\"]")
+                            .find(attrs)?.groupValues?.getOrNull(1)
+                        "type=${attr("type") ?: "text"} name=${attr("name") ?: "(بدون name)"}" +
+                            (attr("id")?.let { " id=$it" } ?: "")
+                    }.toList()
+                    val formEvents = Regex("(?is)<form\\b[^>]*>").findAll(html).mapNotNull { tag ->
+                        Regex("(?i)onsubmit\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]")
+                            .find(tag.value)?.groupValues?.get(1)
+                    }.take(5).toList()
+                    val scripts = Regex("(?is)<script\\b[^>]*src\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]")
+                        .findAll(html).map { it.groupValues[1] }.take(12).toList()
+                    val markers = listOf("login.cgi", "challange", "challenge", "Username", "Password", "SessionID")
+                        .filter { html.contains(it, true) }
+                    report.append("$scheme:// — HTTP $code\n")
+                    report.append("العنوان: $title\n")
+                    report.append("نوع المحتوى: $contentType\n")
+                    report.append("النماذج: ${if (formActions.isEmpty()) "لا يوجد form ظاهر" else formActions.joinToString("، ")}\\n")
+                    report.append("حقول النماذج دون قيم: ${if (inputFields.isEmpty()) "لا توجد" else inputFields.joinToString(" | ")}\\n")
+                    if (formEvents.isNotEmpty()) report.append("أحداث النموذج: ${formEvents.joinToString(" | ")}\\n")
+                    report.append("مؤشرات الصفحة: ${if (markers.isEmpty()) "لم تظهر" else markers.joinToString("، ")}\n")
+                    report.append("ملفات JavaScript: ${if (scripts.isEmpty()) "لا توجد ملفات خارجية" else scripts.joinToString("، ")}\n")
+                    val inlineScripts = Regex("(?is)<script\\b(?![^>]*src=)[^>]*>(.*?)</script>").findAll(html)
+                        .map { it.groupValues[1] }.toList()
+                    val interesting = Regex("(?i)login|challange|challenge|username|password|sessionid|csrf|token|sha256|md5|post")
+                    val inlineHits = inlineScripts.flatMap { it.lines() }.filter { interesting.containsMatchIn(it) }.distinct().take(18)
+                    if (inlineHits.isNotEmpty()) {
+                        report.append("مقتطفات من JavaScript داخل الصفحة:\n")
+                        inlineHits.forEach { report.append(it.trim().take(220)).append('\n') }
+                    }
+                    // Search the entire landing page for login-flow call sites rather than
+                    // truncating at the first checklogin() helper. Never emit input values or tokens.
+                    val loginMarkers = listOf("Frm_Password", "Frm_Username", "LoginId", "webSubmitForm",
+                        "CreateNewSubmitForm", "addParameter", "_sessionTmpToken", "sha256", "submitForm")
+                    val emittedRanges = mutableListOf<IntRange>()
+                    loginMarkers.forEach { marker ->
+                        var from = 0
+                        var count = 0
+                        while (count < 3) {
+                            val hit = html.indexOf(marker, from, ignoreCase = true)
+                            if (hit < 0) break
+                            val left = (hit - 650).coerceAtLeast(0)
+                            val right = (hit + 1150).coerceAtMost(html.length)
+                            val range = left..right
+                            if (emittedRanges.none { it.first <= range.last && range.first <= it.last }) {
+                                emittedRanges.add(range)
+                                var excerpt = html.substring(left, right)
+                                excerpt = excerpt
+                                    .replace(Regex("(?is)(_sessionTmpToken\\s*=\\s*['\\\"])[^'\\\"]+(['\\\"])"), "$1[REDACTED]$2")
+                                    .replace(Regex("(?is)(<input\\b[^>]*\\bvalue\\s*=\\s*['\\\"])[^'\\\"]*(['\\\"][^>]*>)"), "$1[VALUE REDACTED]$2")
+                                    .replace(Regex("(?i)(Frm_Password\\s*[,=:]\\s*['\\\"])[^'\\\"]+"), "$1[REDACTED]")
+                                report.append("سياق كود الدخول حول $marker:\\n")
+                                report.append(excerpt).append("\\n---\\n")
+                            }
+                            from = hit + marker.length
+                            count++
+                        }
+                    }
+                    if (emittedRanges.isEmpty()) report.append("لم تظهر مواضع كود الدخول المحددة في HTML.\\n")
+                    val scriptPaths = (scripts + listOf("/js/util.js", "/lang/footer.res")).distinct().take(5)
+                    for (scriptPath in scriptPaths) {
+                        try {
+                            val scriptUrl = URL(finalUrl, scriptPath)
+                            val scriptConn = scriptUrl.openConnection() as HttpURLConnection
+                            scriptConn.connectTimeout = 4000
+                            scriptConn.readTimeout = 5000
+                            scriptConn.instanceFollowRedirects = true
+                            scriptConn.useCaches = false
+                            scriptConn.setRequestProperty("User-Agent", "WiFiMaster-Diagnostic/0.9")
+                            val scriptCode = scriptConn.responseCode
+                            val scriptText = (if (scriptCode in 200..399) scriptConn.inputStream else scriptConn.errorStream)
+                                ?.bufferedReader()?.use { it.readText().take(100000) }.orEmpty()
+                            scriptConn.disconnect()
+                            report.append("فحص $scriptPath: HTTP $scriptCode، حجم النص ${scriptText.length}\n")
+                            val lines = scriptText.lines()
+                            val hits = lines.withIndex().filter { interesting.containsMatchIn(it.value) }.take(24)
+                            if (hits.isNotEmpty()) {
+                                hits.forEach { hit ->
+                                    report.append("L${hit.index + 1}: ${hit.value.trim().take(240)}\n")
+                                }
+                            } else {
+                                report.append("لم تظهر كلمات مرتبطة بتسجيل الدخول في هذا الملف.\n")
+                            }
+                        } catch (scriptError: Exception) {
+                            report.append("تعذر قراءة $scriptPath: ${scriptError.javaClass.simpleName}\n")
+                        }
+                    }
+                    report.append("الرابط النهائي: $finalUrl\n\n")
+                    break
+                } catch (e: Exception) {
+                    report.append("$scheme:// — تعذر الفحص: ${e.javaClass.simpleName}\n")
+                }
+            }
+            if (!foundPage) report.append("لم يتمكن التطبيق من قراءة صفحة الراوتر عبر HTTP أو HTTPS.\n")
+            report.append("\nلم يتم إرسال اسم المستخدم أو كلمة المرور، ولم يتم تغيير أي إعداد.")
+            runOnUiThread {
+                routerStatusText.text = "انتهى تشخيص صفحة الدخول."
+                AlertDialog.Builder(this)
+                    .setTitle("نتيجة تشخيص الراوتر")
+                    .setMessage(report.toString())
+                    .setPositiveButton("حسنًا", null)
+                    .setNeutralButton("نسخ التقرير") { _, _ ->
+                        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("WiFi Master Router Diagnostic", report.toString()))
+                        Toast.makeText(this, "تم نسخ التقرير", Toast.LENGTH_SHORT).show()
+                    }
+                    .show()
+            }
+        }
+    }
+
     private fun loginToHuaweiRouter(user: String, pass: String) {
         val host = gateway
         thread {
-            var outcome = "لم يتمكن التطبيق من قراءة صفحة الدخول."
-            val previousCookieHandler = CookieHandler.getDefault()
-            CookieHandler.setDefault(routerLoginCookies)
-            val candidates = listOf("https://$host/", "http://$host/")
-            for (base in candidates) {
-                try {
-                    routerLoginCookies.cookieStore.removeAll()
-                    val pageConnection = (URL(base).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 5000
-                        readTimeout = 7000
-                        instanceFollowRedirects = true
+            var outcome = "تعذر قراءة صفحة تسجيل الدخول."
+            val previousHandler = CookieHandler.getDefault()
+            try {
+                routerLoginCookies.cookieStore.removeAll()
+                CookieHandler.setDefault(routerLoginCookies)
+                val base = "http://$host"
+                val entry = (URL("$base/").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5000
+                    readTimeout = 7000
+                    instanceFollowRedirects = true
+                    useCaches = false
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+                }
+                val entryCode = entry.responseCode
+                val entryBody = (if (entryCode in 200..399) entry.inputStream else entry.errorStream)
+                    ?.bufferedReader()?.use { it.readText().take(300000) }.orEmpty()
+                val entryUrl = entry.url
+                entry.disconnect()
+
+                if (entryCode !in 200..399 || entryBody.isBlank()) {
+                    outcome = "لم نتمكن من قراءة صفحة الراوتر (HTTP $entryCode)."
+                } else {
+                    val passwordHashHex = java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(pass.toByteArray(Charsets.UTF_8))
+                        .joinToString("") { "%02x".format(it) }
+                    val passwordProof = android.util.Base64.encodeToString(
+                        passwordHashHex.toByteArray(Charsets.UTF_8),
+                        android.util.Base64.NO_WRAP
+                    )
+                    // Keep cookies received from the router's initial GET. Add the menu/language
+                    // cookies through CookieManager so they do not overwrite the router session cookie.
+                    val routerUri = entryUrl.toURI()
+                    listOf(
+                        HttpCookie("FirstMenu", "Admin_0"),
+                        HttpCookie("SecondMenu", "Admin_0_0"),
+                        HttpCookie("ThirdMenu", "Admin_0_0_0"),
+                        HttpCookie("Language", "en")
+                    ).forEach { cookie ->
+                        cookie.path = "/"
+                        routerLoginCookies.cookieStore.add(routerUri, cookie)
+                    }
+                    val login = (URL("$base/index/login.cgi").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 6000
+                        readTimeout = 9000
+                        instanceFollowRedirects = false
                         useCaches = false
-                        setRequestProperty("User-Agent", "WiFiMaster/0.8.0 Android")
+                        doOutput = true
+                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+                        setRequestProperty("Referer", entryUrl.toString())
+                        setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                        setRequestProperty("Accept", "*/*")
+                    }
+                    val csrf = Regex("(?is)(?:var\\s+csrf_token\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]|name\\s*=\\s*['\\\"]csrf_token['\\\"][^>]*value\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"])")
+                        .find(entryBody)?.let { it.groupValues[1].ifBlank { it.groupValues[2] } }
+                    val postBody = buildString {
+                        append("Username=").append(URLEncoder.encode(user, "UTF-8"))
+                        append("&Password=").append(URLEncoder.encode(passwordProof, "UTF-8"))
+                        if (!csrf.isNullOrBlank()) append("&csrf_token=").append(URLEncoder.encode(csrf, "UTF-8"))
+                    }
+                    login.outputStream.use { it.write(postBody.toByteArray(Charsets.UTF_8)) }
+                    val loginCode = login.responseCode
+                    val loginBody = (if (loginCode in 200..399) login.inputStream else login.errorStream)
+                        ?.bufferedReader()?.use { it.readText().take(100000) }.orEmpty()
+                    login.disconnect()
 
-                    }
-                    val pageCode = pageConnection.responseCode
-                    val loginPage = (if (pageCode in 200..399) pageConnection.inputStream else pageConnection.errorStream)
-                        ?.bufferedReader()?.use { it.readText().take(300000) }.orEmpty()
-                    val finalPageUrl = pageConnection.url
-                    pageConnection.disconnect()
-
-                    val formMatch = Regex("(?is)<form\\b([^>]*)>(.*?)</form>").find(loginPage)
-                    if (formMatch == null) {
-                        outcome = "تم الوصول عبر $base لكن نموذج الدخول غير ظاهر في HTML؛ قد تعتمد هذه النسخة على JavaScript."
-                        continue
-                    }
-                    val formAttrs = formMatch.groupValues[1]
-                    val formBody = formMatch.groupValues[2]
-                    val action = Regex("(?i)action\\s*=\\s*['\"]([^'\"]*)['\"]")
-                        .find(formAttrs)?.groupValues?.get(1).orEmpty()
-                    val method = Regex("(?i)method\\s*=\\s*['\"]([^'\"]*)['\"]")
-                        .find(formAttrs)?.groupValues?.get(1)?.uppercase() ?: "POST"
-                    if (action.startsWith("javascript:", true)) {
-                        outcome = "صفحة الدخول تستخدم إجراء JavaScript خاصًا بهذا السوفت؛ لم يتم إرسال بيانات الدخول."
-                        continue
-                    }
-                    val targetUrl = URL(finalPageUrl, if (action.isBlank()) finalPageUrl.path else action)
-                    val fields = linkedMapOf<String, String>()
-                    var userFieldSet = false
-                    var passFieldSet = false
-                    val inputRegex = Regex("(?is)<input\\b([^>]*)>")
-                    for (input in inputRegex.findAll(formBody)) {
-                        val attrs = input.groupValues[1]
-                        fun attr(name: String) = Regex("(?i)$name\\s*=\\s*['\"]([^'\"]*)['\"]").find(attrs)?.groupValues?.get(1)
-                        val name = attr("name") ?: continue
-                        val type = attr("type")?.lowercase() ?: "text"
-                        val value = attr("value").orEmpty()
-                        when {
-                            type == "hidden" -> fields[name] = value
-                            type == "password" && !passFieldSet -> { fields[name] = pass; passFieldSet = true }
-                            (type == "text" || type == "email") && !userFieldSet -> {
-                                fields[name] = user
-                                userFieldSet = true
+                    val validMarker = loginBody.contains("var pageName = '/html/content.asp'", true)
+                    val invalidMarker = loginBody.contains("var pageName = '/'", true)
+                    if (loginCode == 200 && validMarker) {
+                        // A login marker alone is not proof of an authenticated session.
+                        // Request the protected admin page using the same CookieManager session.
+                        val admin = (URL("$base/html/content.asp").openConnection() as HttpURLConnection).apply {
+                            requestMethod = "GET"
+                            connectTimeout = 6000
+                            readTimeout = 9000
+                            instanceFollowRedirects = false
+                            useCaches = false
+                            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+                            setRequestProperty("Referer", "$base/")
+                        }
+                        val adminCode = admin.responseCode
+                        val adminUrl = admin.url.toString()
+                        val adminBody = (if (adminCode in 200..399) admin.inputStream else admin.errorStream)
+                            ?.bufferedReader()?.use { it.readText().take(250000) }.orEmpty()
+                        admin.disconnect()
+                        val adminTitle = Regex("(?is)<title[^>]*>(.*?)</title>")
+                            .find(adminBody)?.groupValues?.getOrNull(1)
+                            ?.replace(Regex("\\s+"), " ")?.trim()?.take(80)
+                        val looksLikeLogin = adminUrl.contains("login", true) ||
+                            adminBody.contains("txt_Username", true) ||
+                            adminBody.contains("login.cgi", true)
+                        if (adminCode in 200..299 && adminBody.isNotBlank() && !looksLikeLogin) {
+                            routerSessionBase = base
+                            // Huawei pages may be framesets or JS-driven menus rather than normal anchors.
+                            // Collect same-router href/src targets and fetch only read-only page/script resources.
+                            val resourceTargets = Regex("""(?is)(?:href|src)\s*=\s*['"]([^'"]+)['"]""")
+                                .findAll(adminBody)
+                                .map { it.groupValues[1].trim() }
+                                .filter { it.isNotBlank() && !it.startsWith("#") &&
+                                    !it.startsWith("javascript:", true) && !it.startsWith("data:", true) }
+                                .distinct()
+                                .filter { target ->
+                                    Regex("(?i)status|device|system|info|wlan|wireless|version|about|content|menu|frame|main|home|\\.js(?:\\?|$)")
+                                        .containsMatchIn(target)
+                                }.take(18).toList()
+                            val infoPages = StringBuilder(adminBody)
+                            var fetchedResources = 0
+                            resourceTargets.forEach { target ->
+                                try {
+                                    val infoUrl = URL(URL("$base/"), target)
+                                    if (infoUrl.host != URL(base).host) return@forEach
+                                    val infoConn = (infoUrl.openConnection() as HttpURLConnection).apply {
+                                        requestMethod = "GET"
+                                        connectTimeout = 3500
+                                        readTimeout = 5000
+                                        instanceFollowRedirects = true
+                                        useCaches = false
+                                        setRequestProperty("Referer", "$base/html/content.asp")
+                                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+                                    }
+                                    if (infoConn.responseCode in 200..299) {
+                                        infoPages.append('\n').append(
+                                            infoConn.inputStream.bufferedReader().use { it.readText().take(100000) }
+                                        )
+                                        fetchedResources++
+                                    }
+                                    infoConn.disconnect()
+                                } catch (_: Exception) { }
                             }
+                            val infoText = infoPages.toString()
+                            val modelMatch = Regex("(?i)\\bHG\\s*[-_]?(531|560|532|630|633)\\b").find(infoText)
+                            val modelFromAdmin = modelMatch?.value?.replace(Regex("\\s+"), " ")
+                            if (!modelFromAdmin.isNullOrBlank()) {
+                                selectedModel = if (modelFromAdmin.contains("531")) "Huawei HG531 V1" else "Huawei $modelFromAdmin"
+                                modelWasChosenManually = false
+                            }
+                            val firmwareMatch = Regex("(?i)(?:software|firmware|hardware|product)\\s*(?:version|name|model)?\\s*[:=]\\s*([A-Za-z0-9._-]{3,50})").find(infoText)
+                            val firmwareInfo = firmwareMatch?.groupValues?.getOrNull(1)
+                            outcome = "تم التحقق من فتح صفحة الإدارة بنجاح (HTTP $adminCode)." +
+                                (adminTitle?.let { " عنوان الصفحة: $it." } ?: "") +
+                                (modelFromAdmin?.let { " الموديل المكتشف: $it." } ?: " لم يظهر اسم الموديل في صفحات المعلومات المقروءة.") +
+                                (firmwareInfo?.let { " إصدار/معرّف محتمل: $it." } ?: "") +
+                                " تم فحص ${fetchedResources} من ${resourceTargets.size} موارد معلومات/إطارات/JavaScript للقراءة فقط."
+                        } else {
+                            outcome = "استجابة تسجيل الدخول بدت ناجحة، لكن تعذر إثبات فتح صفحة الإدارة. HTTP $adminCode، الرابط: $adminUrl."
                         }
-                    }
-                    if (!userFieldSet || !passFieldSet) {
-                        outcome = "وجد التطبيق صفحة الدخول، لكن حقولها غير متوافقة مع نموذج Huawei المتوقع. لم يتم إرسال كلمة المرور."
-                        continue
-                    }
-                    val body = fields.entries.joinToString("&") {
-                        URLEncoder.encode(it.key, "UTF-8") + "=" + URLEncoder.encode(it.value, "UTF-8")
-                    }
-                    val response = (targetUrl.openConnection() as HttpURLConnection).apply {
-                        requestMethod = method
-                        connectTimeout = 5000
-                        readTimeout = 8000
-                        instanceFollowRedirects = true
-                        useCaches = false
-                        setRequestProperty("User-Agent", "WiFiMaster/0.8.0 Android")
-                        setRequestProperty("Referer", finalPageUrl.toString())
-
-                        if (requestMethod == "POST") {
-                            doOutput = true
-                            setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-                        }
-                    }
-                    if (response.requestMethod == "POST") {
-                        response.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                    } else if (loginCode == 200 && invalidMarker) {
+                        outcome = "الراوتر رفض بيانات الدخول أو صلاحية الحساب. لم يتم تأكيد الجلسة."
                     } else {
-                        response.disconnect()
-                        outcome = "نموذج الدخول يستخدم GET؛ لم يتم إرسال كلمة المرور في عنوان URL."
-                        continue
+                        outcome = "وصلنا إلى صفحة Huawei، لكن الرد لم يحتوِ علامة نجاح الدخول المتوقعة. HTTP $loginCode."
                     }
-                    val responseCode = response.responseCode
-                    val responsePage = (if (responseCode in 200..399) response.inputStream else response.errorStream)
-                        ?.bufferedReader()?.use { it.readText().take(300000) }.orEmpty()
-                    val responseUrl = response.url.toString()
-                    response.disconnect()
-                    val stillLogin = Regex("(?is)<input[^>]*type\\s*=\\s*['\"]password['\"]").containsMatchIn(responsePage) ||
-                        responsePage.contains("Please enter your username and password", true)
-                    val looksInside = responsePage.contains("Device Information", true) ||
-                        responsePage.contains("Logout", true) ||
-                        responsePage.contains("Maintenance", true) ||
-                        responsePage.contains("Advanced", true) ||
-                        responseUrl.contains("/html/", true)
-                    if (responseCode in 200..399 && !stillLogin && looksInside) {
-                        routerSessionBase = base
-                        outcome = "تم تسجيل الدخول بنجاح إلى Huawei HG531 V1. الجلسة محفوظة مؤقتًا داخل التطبيق."
-                        break
-                    } else {
-                        outcome = "وصلنا إلى صفحة الدخول، لكن الراوتر لم يؤكد نجاح تسجيل الدخول. راجع بيانات الدخول أو آلية المصادقة الخاصة بالسوفت."
-                    }
-                } catch (e: Exception) {
-                    outcome = "تعذر إكمال المحاولة عبر $base (\${e.javaClass.simpleName})."
+                }
+            } catch (e: Exception) {
+                outcome = "تعذر إكمال تسجيل الدخول (" + e.javaClass.simpleName + ")."
+            } finally {
+                CookieHandler.setDefault(previousHandler)
+            }
+            runOnUiThread {
+                routerStatusText.text = "حالة الراوتر: $outcome"
+                if (!modelWasChosenManually && selectedModel.startsWith("Huawei HG")) {
+                    modelText.text = "الموديل: $selectedModel"
                 }
             }
-            CookieHandler.setDefault(previousCookieHandler)
-            runOnUiThread { routerStatusText.text = "حالة الراوتر: $outcome" }
         }
     }
 
