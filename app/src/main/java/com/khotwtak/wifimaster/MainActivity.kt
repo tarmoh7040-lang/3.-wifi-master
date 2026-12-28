@@ -36,8 +36,9 @@ class MainActivity : Activity() {
     private lateinit var modelText: TextView
     private lateinit var routerStatusText: TextView
 
-    private var gateway = "غير متاح"
+    private var gateway = "192.168.1.1"
     private var selectedModel = "لم يتم تحديد الموديل"
+    private var modelWasChosenManually = false
     private val prefs by lazy { getSharedPreferences("wifi_master_settings", Context.MODE_PRIVATE) }
     private var toneGenerator: ToneGenerator? = null
 
@@ -66,6 +67,7 @@ class MainActivity : Activity() {
             SystemClock.uptimeMillis() < splashEndTime
         }
         super.onCreate(savedInstanceState)
+        gateway = prefs.getString("router_ip", "192.168.1.1") ?: "192.168.1.1"
         showBrandSplash()
     }
 
@@ -136,7 +138,7 @@ class MainActivity : Activity() {
             addView(gatewayText)
 
             addView(button("اكتشاف الراوتر من جديد").apply {
-                setOnClickListener { refreshNetwork() }
+                setOnClickListener { discoverRouter() }
             })
         })
 
@@ -219,6 +221,7 @@ class MainActivity : Activity() {
             .setTitle("اختر موديل الراوتر")
             .setItems(routerModels) { _, which ->
                 selectedModel = routerModels[which]
+                modelWasChosenManually = true
                 modelText.text = selectedModel
                 Toast.makeText(this, "تم اختيار $selectedModel", Toast.LENGTH_SHORT).show()
             }
@@ -231,7 +234,7 @@ class MainActivity : Activity() {
             hint = "مثال: 192.168.1.1"
             setSingleLine(true)
             setPadding(dp(12), dp(12), dp(12), dp(12))
-            if (gateway != "غير متاح") setText(gateway)
+            setText(gateway)
         }
 
         AlertDialog.Builder(this)
@@ -244,6 +247,7 @@ class MainActivity : Activity() {
                 )
                 if (valid) {
                     gateway = value
+                    prefs.edit().putString("router_ip", value).apply()
                     gatewayText.text = "عنوان الراوتر: $gateway"
                 } else {
                     Toast.makeText(this, "اكتب عنوان IPv4 صحيحًا", Toast.LENGTH_LONG).show()
@@ -284,6 +288,18 @@ class MainActivity : Activity() {
                     .find(page)?.groupValues?.getOrNull(1)
                     ?.replace(Regex("\\s+"), " ")?.trim()?.take(70)
 
+                val fingerprint = (title.orEmpty() + " " + page + " " + server.orEmpty()).lowercase()
+                val detectedModel = when {
+                    fingerprint.contains("hg531") -> "Huawei HG531 V1"
+                    fingerprint.contains("hg560") -> "Huawei HG560 V1"
+                    fingerprint.contains("hg532") -> "Huawei HG532"
+                    fingerprint.contains("huawei") -> "Huawei (يلزم تأكيد الموديل)"
+                    fingerprint.contains("zte") || fingerprint.contains("zxhn") -> "ZTE (يلزم تأكيد الموديل)"
+                    fingerprint.contains("tp-link") || fingerprint.contains("tplink") -> "TP-Link (يلزم تأكيد الموديل)"
+                    fingerprint.contains("d-link") || fingerprint.contains("dlink") -> "D-Link (يلزم تأكيد الموديل)"
+                    fingerprint.contains("nokia") -> "Nokia (يلزم تأكيد الموديل)"
+                    else -> null
+                }
                 message = when (code) {
                     in 200..399 -> "الراوتر يستجيب محليًا (HTTP $code)."
                     401, 403 -> "صفحة الراوتر متاحة وتطلب صلاحية دخول (HTTP $code)."
@@ -295,7 +311,15 @@ class MainActivity : Activity() {
             } catch (e: Exception) {
                 message = "تعذر الوصول إلى صفحة الراوتر على $target. تأكد أنك متصل بشبكته وأن عنوان البوابة صحيح."
             }
-            runOnUiThread { routerStatusText.text = "حالة الراوتر: $message" }
+            runOnUiThread {
+                routerStatusText.text = "حالة الراوتر: $message"
+                if (detectedModel != null && !modelWasChosenManually) {
+                    selectedModel = detectedModel
+                    modelText.text = "الموديل المكتشف: $detectedModel"
+                } else if (detectedModel == null && !modelWasChosenManually) {
+                    modelText.text = "لم يتم التعرف تلقائيًا على الموديل؛ اختره يدويًا."
+                }
+            }
         }
     }
 
@@ -352,18 +376,27 @@ class MainActivity : Activity() {
         }
 
         val detected = try {
-            val process = Runtime.getRuntime().exec("ip route")
-            process.inputStream.bufferedReader().readText()
-                .lineSequence()
-                .firstOrNull { it.startsWith("default") }
-                ?.split(Regex("\\s+"))
-                ?.getOrNull(2) ?: "غير متاح"
-        } catch (_: Exception) {
-            "غير متاح"
-        }
+            val lp = if (network != null) cm.getLinkProperties(network) else null
+            lp?.routes?.firstOrNull { it.isDefaultRoute && it.gateway != null }?.gateway?.hostAddress
+        } catch (_: Exception) { null }
 
-        if (detected != "غير متاح") gateway = detected
+        if (!detected.isNullOrBlank()) {
+            gateway = detected
+            prefs.edit().putString("router_ip", detected).apply()
+        } else if (gateway.isBlank()) {
+            gateway = prefs.getString("router_ip", "192.168.1.1") ?: "192.168.1.1"
+        }
         gatewayText.text = "عنوان الراوتر: $gateway"
+    }
+
+    private fun discoverRouter() {
+        refreshNetwork()
+        if (connectionText.text.toString().contains("لا يوجد اتصال Wi-Fi")) {
+            routerStatusText.text = "حالة الراوتر: اتصل بشبكة Wi-Fi الخاصة بالراوتر أولًا."
+            return
+        }
+        routerStatusText.text = "جارٍ اكتشاف الراوتر والموديل..."
+        testRouterConnection()
     }
 
     private fun runSpeedTest() {
