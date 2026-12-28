@@ -337,27 +337,7 @@ class MainActivity : Activity() {
 
                 val fingerprint = (title.orEmpty() + " " + page + " " + server.orEmpty() + " " + resourceFingerprint).lowercase()
                 // Huawei HG531-family login page fingerprint. Do not label a generic Huawei page as HG531.
-                detectedModel = when {
-                    fingerprint.contains("hg531") -> "Huawei HG531 V1"
-                    fingerprint.contains("hg560") -> "Huawei HG560 V1"
-                    fingerprint.contains("hg532") -> "Huawei HG532"
-                    fingerprint.contains("zxhn h168n") || fingerprint.contains("h168n v3.5") -> "ZTE ZXHN H168N V3.5"
-                    fingerprint.contains("zxhn h188a") || fingerprint.contains("h188a") -> "ZTE H188A"
-                    fingerprint.contains("zxhn") || fingerprint.contains("zte") -> "ZTE (يلزم تأكيد الموديل)"
-                    fingerprint.contains("tp-link") || fingerprint.contains("tplink") -> "TP-Link (يلزم تأكيد الموديل)"
-                    fingerprint.contains("d-link") || fingerprint.contains("dlink") -> "D-Link (يلزم تأكيد الموديل)"
-                    fingerprint.contains("nokia") -> "Nokia (يلزم تأكيد الموديل)"
-                    fingerprint.contains("fiberhome") -> "FiberHome (يلزم تأكيد الموديل)"
-                    fingerprint.contains("zyxel") -> "Zyxel (يلزم تأكيد الموديل)"
-                    fingerprint.contains("sercomm") -> "Sercomm (يلزم تأكيد الموديل)"
-                    fingerprint.contains("arcadyan") -> "Arcadyan (يلزم تأكيد الموديل)"
-                    fingerprint.contains("tenda") -> "Tenda (يلزم تأكيد الموديل)"
-                    fingerprint.contains("mercusys") -> "Mercusys (يلزم تأكيد الموديل)"
-                    fingerprint.contains("asus") -> "ASUS (يلزم تأكيد الموديل)"
-                    fingerprint.contains("netis") -> "Netis (يلزم تأكيد الموديل)"
-                    fingerprint.contains("huawei") || (fingerprint.contains("login.cgi") && fingerprint.contains("txt_username") && fingerprint.contains("txt_password")) -> "Huawei (الموديل غير محسوم)"
-                    else -> null
-                }
+                detectedModel = RouterProfiles.detect(fingerprint)?.displayName
                 message = when (code) {
                     in 200..399 -> "الراوتر يستجيب محليًا (HTTP $code)."
                     401, 403 -> "صفحة الراوتر متاحة وتطلب صلاحية دخول (HTTP $code)."
