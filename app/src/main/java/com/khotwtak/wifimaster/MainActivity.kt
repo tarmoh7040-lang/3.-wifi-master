@@ -381,120 +381,72 @@ class MainActivity : Activity() {
             var outcome = "تعذر قراءة صفحة تسجيل الدخول."
             val previousHandler = CookieHandler.getDefault()
             try {
-                val schemes = listOf("https://$host", "http://$host")
-                var authenticated = false
-                for (base in schemes) {
-                    try {
-                        routerLoginCookies.cookieStore.removeAll()
-                        CookieHandler.setDefault(routerLoginCookies)
-                        val entryPaths = listOf("/html/index.html", "/html/index.asp", "/")
-                        var loginHtml = ""
-                        var entryUrl: URL? = null
-                        for (path in entryPaths) {
-                            val conn = (URL(base + path).openConnection() as HttpURLConnection).apply {
-                                connectTimeout = 5000
-                                readTimeout = 7000
-                                instanceFollowRedirects = true
-                                useCaches = false
-                                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
-                            }
-                            val code = conn.responseCode
-                            val body = (if (code in 200..399) conn.inputStream else conn.errorStream)
-                                ?.bufferedReader()?.use { it.readText().take(400000) }.orEmpty()
-                            val finalUrl = conn.url
-                            conn.disconnect()
-                            if (body.isNotBlank()) {
-                                loginHtml = body
-                                entryUrl = finalUrl
-                                if (body.contains("login", true) || body.contains("challange", true) ||
-                                    body.contains("Username", true) || body.contains("Password", true)) break
-                            }
-                        }
-                        if (entryUrl == null || loginHtml.isBlank()) {
-                            outcome = "تعذر تحميل صفحة الدخول عبر $base."
-                            continue
-                        }
-                        routerLoginCookies.cookieStore.add(entryUrl.toURI(), java.net.HttpCookie("Language", "en"))
-                        val challengePattern = Regex("(?is)(?:challange|challenge)\\s*[:=]\\s*['\"]([A-Za-z0-9+/=_-]{6,160})['\"]")
-                        var challenge = challengePattern.find(loginHtml)?.groupValues?.get(1)
-                        if (challenge.isNullOrBlank()) {
-                            val challengePaths = listOf("/index/login.cgi", "/index/login.cgi?challange")
-                            for (path in challengePaths) {
-                                val challengeConn = (URL(base + path).openConnection() as HttpURLConnection).apply {
-                                    connectTimeout = 5000
-                                    readTimeout = 6000
-                                    instanceFollowRedirects = true
-                                    useCaches = false
-                                    setRequestProperty("Referer", entryUrl.toString())
-                                    setRequestProperty("X-Requested-With", "XMLHttpRequest")
-                                    setRequestProperty("Accept", "*/*")
-                                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
-                                }
-                                val response = try {
-                                    (if (challengeConn.responseCode in 200..399) challengeConn.inputStream else challengeConn.errorStream)
-                                        ?.bufferedReader()?.use { it.readText().take(20000) }.orEmpty()
-                                } catch (_: Exception) { "" }
-                                challengeConn.disconnect()
-                                challenge = challengePattern.find(response)?.groupValues?.get(1)
-                                if (!challenge.isNullOrBlank()) break
-                            }
-                        }
-                        if (challenge.isNullOrBlank()) {
-                            outcome = "تم تحميل صفحة Huawei عبر $base، لكن لم نعثر على قيمة التحدي. لم نرسل كلمة المرور."
-                            continue
-                        }
-                        val firstHashHex = java.security.MessageDigest.getInstance("SHA-256")
-                            .digest(pass.toByteArray(Charsets.UTF_8))
-                            .joinToString("") { "%02x".format(it) }
-                        val firstHashBase64 = android.util.Base64.encodeToString(
-                            firstHashHex.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP
-                        )
-                        val passwordProof = java.security.MessageDigest.getInstance("SHA-256")
-                            .digest((firstHashBase64 + challenge).toByteArray(Charsets.UTF_8))
-                            .joinToString("") { "%02x".format(it) }
-                        val postBody = "Username=" + URLEncoder.encode(user, "UTF-8") +
-                            "&Password=" + URLEncoder.encode(passwordProof, "UTF-8") +
-                            "&challange=" + URLEncoder.encode(challenge, "UTF-8")
-                        val loginConn = (URL(base + "/index/login.cgi").openConnection() as HttpURLConnection).apply {
-                            requestMethod = "POST"
-                            connectTimeout = 6000
-                            readTimeout = 9000
-                            instanceFollowRedirects = false
-                            useCaches = false
-                            doOutput = true
-                            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
-                            setRequestProperty("Origin", base)
-                            setRequestProperty("Referer", entryUrl.toString())
-                            setRequestProperty("X-Requested-With", "XMLHttpRequest")
-                            setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
-                            setRequestProperty("Accept", "*/*")
-                        }
-                        loginConn.outputStream.use { it.write(postBody.toByteArray(Charsets.UTF_8)) }
-                        val loginCode = loginConn.responseCode
-                        val loginResponse = (if (loginCode in 200..399) loginConn.inputStream else loginConn.errorStream)
-                            ?.bufferedReader()?.use { it.readText().take(30000) }.orEmpty()
-                        loginConn.disconnect()
-                        val sessionCookie = routerLoginCookies.cookieStore.cookies.any {
-                            it.name.contains("SessionID", true) || it.name.contains("Session", true)
-                        }
-                        val responseSignalsSuccess = loginResponse.contains("success", true) ||
-                            loginResponse.contains("ok", true) ||
-                            loginResponse.contains("Login success", true)
-                        if (loginCode in 200..399 && (sessionCookie || responseSignalsSuccess)) {
-                            routerSessionBase = base
-                            outcome = "استجاب الراوتر لطلب المصادقة عبر $base. جارٍ التحقق من جلسة الإدارة."
-                            authenticated = true
-                            break
-                        } else {
-                            outcome = "تم إرسال طلب المصادقة بتحدي Huawei، لكن الرد لم يؤكد نجاح الدخول. قد يختلف تنسيق التحدي في هذا السوفت."
-                        }
-                    } catch (e: javax.net.ssl.SSLException) {
-                        outcome = "تعذر الاتصال الآمن عبر $base؛ سنجرب HTTP المحلي."
-                    } catch (e: Exception) {
-                        outcome = "تعذر إكمال المصادقة عبر $base (\${e.javaClass.simpleName})."
+                routerLoginCookies.cookieStore.removeAll()
+                CookieHandler.setDefault(routerLoginCookies)
+                val base = "http://$host"
+                val entry = (URL("$base/").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5000
+                    readTimeout = 7000
+                    instanceFollowRedirects = true
+                    useCaches = false
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+                }
+                val entryCode = entry.responseCode
+                val entryBody = (if (entryCode in 200..399) entry.inputStream else entry.errorStream)
+                    ?.bufferedReader()?.use { it.readText().take(300000) }.orEmpty()
+                val entryUrl = entry.url
+                entry.disconnect()
+
+                if (entryCode !in 200..399 || entryBody.isBlank()) {
+                    outcome = "لم نتمكن من قراءة صفحة الراوتر (HTTP $entryCode)."
+                } else {
+                    val passwordHashHex = java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(pass.toByteArray(Charsets.UTF_8))
+                        .joinToString("") { "%02x".format(it) }
+                    val passwordProof = android.util.Base64.encodeToString(
+                        passwordHashHex.toByteArray(Charsets.UTF_8),
+                        android.util.Base64.NO_WRAP
+                    )
+                    val cookies = listOf(
+                        "FirstMenu=Admin_0",
+                        "SecondMenu=Admin_0_0",
+                        "ThirdMenu=Admin_0_0_0",
+                        "Language=en"
+                    ).joinToString("; ")
+                    val login = (URL("$base/index/login.cgi").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 6000
+                        readTimeout = 9000
+                        instanceFollowRedirects = false
+                        useCaches = false
+                        doOutput = true
+                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+                        setRequestProperty("Referer", entryUrl.toString())
+                        setRequestProperty("Cookie", cookies)
+                        setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                        setRequestProperty("Accept", "*/*")
+                    }
+                    val postBody = "Username=" + URLEncoder.encode(user, "UTF-8") +
+                        "&Password=" + URLEncoder.encode(passwordProof, "UTF-8")
+                    login.outputStream.use { it.write(postBody.toByteArray(Charsets.UTF_8)) }
+                    val loginCode = login.responseCode
+                    val loginBody = (if (loginCode in 200..399) login.inputStream else login.errorStream)
+                        ?.bufferedReader()?.use { it.readText().take(100000) }.orEmpty()
+                    login.disconnect()
+
+                    val validMarker = loginBody.contains("var pageName = '/html/content.asp'", true)
+                    val invalidMarker = loginBody.contains("var pageName = '/'", true)
+                    if (loginCode == 200 && validMarker) {
+                        routerSessionBase = base
+                        outcome = "تم تأكيد استجابة الدخول من الراوتر. جارٍ التحقق من صفحة الإدارة."
+                    } else if (loginCode == 200 && invalidMarker) {
+                        outcome = "الراوتر رفض بيانات الدخول أو صلاحية الحساب. لم يتم تأكيد الجلسة."
+                    } else {
+                        outcome = "وصلنا إلى صفحة Huawei، لكن الرد لم يحتوِ علامة نجاح الدخول المتوقعة. HTTP $loginCode."
                     }
                 }
-                if (!authenticated && outcome.isBlank()) outcome = "لم ينجح تسجيل الدخول."
+            } catch (e: Exception) {
+                outcome = "تعذر إكمال تسجيل الدخول (" + e.javaClass.simpleName + ")."
             } finally {
                 CookieHandler.setDefault(previousHandler)
             }
