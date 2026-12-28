@@ -60,14 +60,50 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val splash = installSplashScreen()
-        val splashEndTime = SystemClock.uptimeMillis() + 8000L
+        val splashEndTime = SystemClock.uptimeMillis() + 650L
         splash.setKeepOnScreenCondition {
             SystemClock.uptimeMillis() < splashEndTime
         }
         super.onCreate(savedInstanceState)
-        render()
-        refreshNetwork()
-        Handler(Looper.getMainLooper()).postDelayed({ playTone(ToneGenerator.TONE_PROP_ACK) }, 8200L)
+        showBrandSplash()
+    }
+
+
+    private fun showBrandSplash() {
+        val splashRoot = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(28), dp(24), dp(28), dp(24))
+            setBackgroundColor(navy)
+            layoutDirection = LinearLayout.LAYOUT_DIRECTION_RTL
+        }
+        val logo = ImageView(this).apply {
+            setImageResource(R.drawable.ic_launcher)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            adjustViewBounds = true
+            contentDescription = "شعار WiFi Master"
+        }
+        splashRoot.addView(logo, LinearLayout.LayoutParams(dp(260), dp(260)))
+        splashRoot.addView(text("WiFi Master", 30f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(14), 0, dp(4))
+        })
+        splashRoot.addView(text("إدارة شبكتك بذكاء", 18f, cyan).apply {
+            gravity = Gravity.CENTER
+        })
+        splashRoot.addView(text("صنع بواسطة طارق أبو عبادي", 17f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(34), 0, dp(4))
+        })
+        splashRoot.addView(text("Made by Tarek Apo Abady", 14f, pale).apply {
+            gravity = Gravity.CENTER
+        })
+        setContentView(splashRoot)
+        Handler(Looper.getMainLooper()).postDelayed({
+            render()
+            refreshNetwork()
+            playTone(ToneGenerator.TONE_PROP_ACK)
+        }, 8000L)
     }
 
     private fun render() {
@@ -159,7 +195,7 @@ class MainActivity : Activity() {
 
         root.addView(card().apply {
             addView(text("حول التطبيق", 19f, Color.WHITE, true))
-            addView(text("WiFi Master • الإصدار 0.3.0", 13f, pale))
+            addView(text("WiFi Master • الإصدار 0.5.0", 13f, pale))
             addView(text("صنع بواسطة طارق أبو عبادي", 17f, cyan, true).apply {
                 gravity = Gravity.CENTER
                 setPadding(0, dp(14), 0, dp(5))
