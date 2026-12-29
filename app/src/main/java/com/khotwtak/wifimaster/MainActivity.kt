@@ -599,191 +599,138 @@ class MainActivity : Activity() {
         val host = gateway
         thread {
             var outcome = "تعذر قراءة صفحة تسجيل الدخول."
-            val previousHandler = CookieHandler.getDefault()
             try {
-                routerLoginCookies.cookieStore.removeAll()
-                CookieHandler.setDefault(routerLoginCookies)
                 val base = "http://$host"
-                val entry = (URL("$base/").openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 5000
-                    readTimeout = 7000
-                    instanceFollowRedirects = true
-                    useCaches = false
-                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+                fun open(url: String, method: String = "GET", cookie: String? = null, referer: String? = null): HttpURLConnection {
+                    return (URL(url).openConnection() as HttpURLConnection).apply {
+                        requestMethod = method
+                        connectTimeout = 5000
+                        readTimeout = 7000
+                        instanceFollowRedirects = false
+                        useCaches = false
+                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+                        setRequestProperty("Accept", "*/*")
+                        if (!cookie.isNullOrBlank()) setRequestProperty("Cookie", cookie)
+                        if (!referer.isNullOrBlank()) setRequestProperty("Referer", referer)
+                    }
                 }
+                fun readBody(conn: HttpURLConnection, limit: Int = 250000): String =
+                    (if (conn.responseCode in 200..399) conn.inputStream else conn.errorStream)
+                        ?.bufferedReader()?.use { it.readText().take(limit) }.orEmpty()
+                fun setCookies(conn: HttpURLConnection): List<String> =
+                    conn.headerFields.entries.filter { it.key.equals("Set-Cookie", true) }
+                        .flatMap { it.value ?: emptyList() }
+                        .mapNotNull { it.substringBefore(";").trim().takeIf { value -> value.contains("=") } }
+
+                val entry = open("$base/")
                 val entryCode = entry.responseCode
-                val entryBody = (if (entryCode in 200..399) entry.inputStream else entry.errorStream)
-                    ?.bufferedReader()?.use { it.readText().take(300000) }.orEmpty()
-                val entryUrl = entry.url
+                val entryBody = readBody(entry)
+                val entryCookies = setCookies(entry)
+                val entryUrl = entry.url.toString()
                 entry.disconnect()
 
                 if (entryCode !in 200..399 || entryBody.isBlank()) {
-                    outcome = "لم نتمكن من قراءة صفحة الراوتر (HTTP $entryCode)."
+                    outcome = "تعذر قراءة صفحة الراوتر (HTTP $entryCode)."
                 } else {
-                    val passwordHashHex = java.security.MessageDigest.getInstance("SHA-256")
+                    // Some HG531 firmware branches use a challenge-based variant;
+                    // inspect the served page and util.js instead of guessing the algorithm.
+                    var utilJs = ""
+                    try {
+                        val util = open("$base/js/util.js")
+                        if (util.responseCode in 200..299) utilJs = readBody(util, 150000)
+                        util.disconnect()
+                    } catch (_: Exception) { }
+                    val loginScript = entryBody + "\\n" + utilJs
+                    val challenge = Regex("(?is)(?:var|let|const)\\s+chall(?:a|e)nge\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]")
+                        .find(loginScript)?.groupValues?.getOrNull(1)
+                        ?: Regex("(?is)<input\\b[^>]*(?:name|id)=['\\\"]chall(?:a|e)nge['\\\"][^>]*value=['\\\"]([^'\\\"]+)['\\\"]")
+                            .find(entryBody)?.groupValues?.getOrNull(1)
+                    val shaHex = java.security.MessageDigest.getInstance("SHA-256")
                         .digest(pass.toByteArray(Charsets.UTF_8))
                         .joinToString("") { "%02x".format(it) }
-                    val passwordProof = android.util.Base64.encodeToString(
-                        passwordHashHex.toByteArray(Charsets.UTF_8),
-                        android.util.Base64.NO_WRAP
+                    val baseProof = android.util.Base64.encodeToString(
+                        shaHex.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP
                     )
-                    // Keep cookies received from the router's initial GET. Add the menu/language
-                    // cookies through CookieManager so they do not overwrite the router session cookie.
-                    val routerUri = entryUrl.toURI()
-                    listOf(
-                        HttpCookie("FirstMenu", "Admin_0"),
-                        HttpCookie("SecondMenu", "Admin_0_0"),
-                        HttpCookie("ThirdMenu", "Admin_0_0_0"),
-                        HttpCookie("Language", "en")
-                    ).forEach { cookie ->
-                        cookie.path = "/"
-                        routerLoginCookies.cookieStore.add(routerUri, cookie)
-                    }
-                    val login = (URL("$base/index/login.cgi").openConnection() as HttpURLConnection).apply {
-                        requestMethod = "POST"
-                        connectTimeout = 6000
-                        readTimeout = 9000
-                        instanceFollowRedirects = false
-                        useCaches = false
+                    val challengeMode = !challenge.isNullOrBlank() &&
+                        Regex("(?i)realpass|chall(?:a|e)nge").containsMatchIn(loginScript)
+                    val passwordProof = if (challengeMode) {
+                        java.security.MessageDigest.getInstance("SHA-256")
+                            .digest((baseProof + challenge).toByteArray(Charsets.UTF_8))
+                            .joinToString("") { "%02x".format(it) }
+                    } else baseProof
+
+                    val requestCookies = linkedMapOf<String, String>()
+                    entryCookies.forEach { pair -> requestCookies[pair.substringBefore("=")] = pair.substringAfter("=", "") }
+                    requestCookies["FirstMenu"] = "Admin_0"
+                    requestCookies["SecondMenu"] = "Admin_0_0"
+                    requestCookies["ThirdMenu"] = "Admin_0_0_0"
+                    requestCookies["Language"] = "en"
+                    val loginCookie = requestCookies.entries.joinToString("; ") { "\${it.key}=\${it.value}" }
+
+                    val login = open("$base/index/login.cgi", "POST", loginCookie, entryUrl).apply {
                         doOutput = true
-                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
-                        setRequestProperty("Referer", entryUrl.toString())
                         setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-                        setRequestProperty("Accept", "*/*")
+                        setRequestProperty("Origin", base)
                     }
-                    val csrf = Regex("(?is)(?:var\\s+csrf_token\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]|name\\s*=\\s*['\\\"]csrf_token['\\\"][^>]*value\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"])")
-                        .find(entryBody)?.let { it.groupValues[1].ifBlank { it.groupValues[2] } }
                     val postBody = buildString {
                         append("Username=").append(URLEncoder.encode(user, "UTF-8"))
                         append("&Password=").append(URLEncoder.encode(passwordProof, "UTF-8"))
-                        if (!csrf.isNullOrBlank()) append("&csrf_token=").append(URLEncoder.encode(csrf, "UTF-8"))
+                        if (challengeMode && !challenge.isNullOrBlank()) {
+                            append("&challange=").append(URLEncoder.encode(challenge, "UTF-8"))
+                        }
                     }
                     login.outputStream.use { it.write(postBody.toByteArray(Charsets.UTF_8)) }
                     val loginCode = login.responseCode
-                    val loginLocation = login.getHeaderField("Location")
-                    val loginBody = (if (loginCode in 200..399) login.inputStream else login.errorStream)
-                        ?.bufferedReader()?.use { it.readText().take(100000) }.orEmpty()
+                    val loginBody = readBody(login, 100000)
+                    val loginCookies = setCookies(login)
                     login.disconnect()
 
-                    // Firmware variants do not all return the same JavaScript pageName marker.
-                    // Always verify the authenticated session against protected, read-only pages.
-                    val candidatePaths = linkedSetOf<String>()
-                    if (!loginLocation.isNullOrBlank()) {
-                        try {
-                            val redirected = URL(URL("$base/"), loginLocation)
-                            if (redirected.host == URL(base).host) candidatePaths.add(redirected.toString())
-                        } catch (_: Exception) { }
+                    val authenticatedCookies = linkedMapOf<String, String>()
+                    (entryCookies + loginCookies).forEach { pair ->
+                        authenticatedCookies[pair.substringBefore("=")] = pair.substringAfter("=", "")
                     }
-                    listOf("/html/content.asp", "/html/index.asp", "/html/index.html", "/index.asp")
-                        .forEach { candidatePaths.add("$base$it") }
+                    authenticatedCookies["FirstMenu"] = "Admin_0"
+                    authenticatedCookies["SecondMenu"] = "Admin_0_0"
+                    authenticatedCookies["ThirdMenu"] = "Admin_0_0_0"
+                    authenticatedCookies["Language"] = "en"
+                    val sessionCookie = authenticatedCookies.entries.joinToString("; ") { "\${it.key}=\${it.value}" }
 
-                    var adminCode = -1
-                    var adminUrl = ""
-                    var adminBody = ""
-                    for (candidate in candidatePaths) {
-                        try {
-                            val admin = (URL(candidate).openConnection() as HttpURLConnection).apply {
-                                requestMethod = "GET"
-                                connectTimeout = 6000
-                                readTimeout = 9000
-                                instanceFollowRedirects = true
-                                useCaches = false
-                                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
-                                setRequestProperty("Referer", "$base/")
-                            }
-                            val code = admin.responseCode
-                            val resolvedUrl = admin.url.toString()
-                            val body = (if (code in 200..399) admin.inputStream else admin.errorStream)
-                                ?.bufferedReader()?.use { it.readText().take(250000) }.orEmpty()
-                            admin.disconnect()
-                            val isLoginPage = resolvedUrl.contains("login", true) ||
-                                body.contains("txt_Username", true) || body.contains("txt_Password", true) ||
-                                body.contains("login.cgi", true)
-                            val hasAdminClues = Regex("(?i)content\\.asp|wlan|wireless|device|status|menu|frameset|iframe|maintenance|system")
-                                .containsMatchIn(body)
-                            if (code in 200..299 && body.isNotBlank() && !isLoginPage && hasAdminClues) {
-                                adminCode = code
-                                adminUrl = resolvedUrl
-                                adminBody = body
-                                break
-                            }
-                        } catch (_: Exception) { }
-                    }
-                    val adminTitle = Regex("(?is)<title[^>]*>(.*?)</title>")
-                        .find(adminBody)?.groupValues?.getOrNull(1)
-                        ?.replace(Regex("\\s+"), " ")?.trim()?.take(80)
-                    if (adminCode in 200..299 && adminBody.isNotBlank()) {
-                            routerSessionBase = base
-                            // Huawei pages may be framesets or JS-driven menus rather than normal anchors.
-                            // Collect same-router href/src targets and fetch only read-only page/script resources.
-                            val resourceTargets = Regex("""(?is)(?:href|src)\s*=\s*['"]([^'"]+)['"]""")
-                                .findAll(adminBody)
-                                .map { it.groupValues[1].trim() }
-                                .filter { it.isNotBlank() && !it.startsWith("#") &&
-                                    !it.startsWith("javascript:", true) && !it.startsWith("data:", true) }
-                                .distinct()
-                                .filter { target ->
-                                    Regex("(?i)status|device|system|info|wlan|wireless|version|about|content|menu|frame|main|home|\\.js(?:\\?|$)")
-                                        .containsMatchIn(target)
-                                }.take(18).toList()
-                            val infoPages = StringBuilder(adminBody)
-                            var fetchedResources = 0
-                            resourceTargets.forEach { target ->
-                                try {
-                                    val infoUrl = URL(URL("$base/"), target)
-                                    if (infoUrl.host != URL(base).host) return@forEach
-                                    val infoConn = (infoUrl.openConnection() as HttpURLConnection).apply {
-                                        requestMethod = "GET"
-                                        connectTimeout = 3500
-                                        readTimeout = 5000
-                                        instanceFollowRedirects = true
-                                        useCaches = false
-                                        setRequestProperty("Referer", "$base/html/content.asp")
-                                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
-                                    }
-                                    if (infoConn.responseCode in 200..299) {
-                                        infoPages.append('\n').append(
-                                            infoConn.inputStream.bufferedReader().use { it.readText().take(100000) }
-                                        )
-                                        fetchedResources++
-                                    }
-                                    infoConn.disconnect()
-                                } catch (_: Exception) { }
-                            }
-                            val infoText = infoPages.toString()
-                            val modelMatch = Regex("(?i)\\bHG\\s*[-_]?(531|560|532|630|633)\\b").find(infoText)
-                            val modelFromAdmin = modelMatch?.value?.replace(Regex("\\s+"), " ")
-                            if (!modelFromAdmin.isNullOrBlank()) {
-                                selectedModel = if (modelFromAdmin.contains("531")) "Huawei HG531 V1" else "Huawei $modelFromAdmin"
-                                modelWasChosenManually = false
-                            }
-                            val firmwareMatch = Regex("(?i)(?:software|firmware|hardware|product)\\s*(?:version|name|model)?\\s*[:=]\\s*([A-Za-z0-9._-]{3,50})").find(infoText)
-                            val firmwareInfo = firmwareMatch?.groupValues?.getOrNull(1)
-                            outcome = "تم التحقق من فتح صفحة الإدارة بنجاح (HTTP $adminCode)." +
-                                (adminTitle?.let { " عنوان الصفحة: $it." } ?: "") +
-                                (modelFromAdmin?.let { " الموديل المكتشف: $it." } ?: " لم يظهر اسم الموديل في صفحات المعلومات المقروءة.") +
-                                (firmwareInfo?.let { " إصدار/معرّف محتمل: $it." } ?: "") +
-                                " تم فحص ${fetchedResources} من ${resourceTargets.size} موارد معلومات/إطارات/JavaScript للقراءة فقط."
+                    // Verify the protected page immediately using the session cookie returned by login.
+                    val admin = open("$base/html/content.asp", "GET", sessionCookie, "$base/")
+                    val adminCode = admin.responseCode
+                    val adminUrl = admin.url.toString()
+                    val adminBody = readBody(admin)
+                    val adminTitle = Regex("(?is)<title[^>]*>(.*?)</title>").find(adminBody)
+                        ?.groupValues?.getOrNull(1)?.replace(Regex("\\s+"), " ")?.trim()?.take(80)
+                    val loginPage = adminUrl.contains("login", true) ||
+                        adminBody.contains("txt_Username", true) || adminBody.contains("txt_Password", true) ||
+                        adminBody.contains("login.cgi", true)
+                    val adminPage = Regex("(?i)content\\.asp|wlan|wireless|device|status|menu|frameset|iframe|maintenance|system")
+                        .containsMatchIn(adminBody)
+                    admin.disconnect()
+
+                    if (loginCode == 200 && loginBody.contains("var pageName = '/html/content.asp'", true) &&
+                        adminCode in 200..299 && adminBody.isNotBlank() && !loginPage && adminPage) {
+                        routerSessionBase = base
+                        outcome = "تم تسجيل الدخول وفتح صفحة الإدارة بنجاح (HTTP $adminCode)." +
+                            (adminTitle?.let { " عنوان الصفحة: $it." } ?: "") +
+                            " تم التحقق من جلسة الراوتر باستخدام كوكي الجلسة."
                     } else {
-                        val responseHint = when {
-                            loginBody.contains("pageName = '/'", true) -> "الراوتر أعاد مؤشر رفض الدخول."
-                            loginCode in 400..499 -> "الراوتر رفض الطلب أو بيانات الدخول."
-                            else -> "لم نستطع إثبات فتح صفحة الإدارة بعد طلب الدخول."
+                        val reason = when {
+                            loginCode != 200 -> "طلب تسجيل الدخول رجع HTTP $loginCode."
+                            loginBody.contains("var pageName = '/'", true) -> "الراوتر رفض بيانات الدخول."
+                            !loginBody.contains("var pageName = '/html/content.asp'", true) -> "رد تسجيل الدخول لا يحتوي علامة النجاح المتوقعة."
+                            adminCode !in 200..299 -> "صفحة الإدارة رجعت HTTP $adminCode."
+                            loginPage -> "الراوتر أعاد صفحة تسجيل الدخول بدل صفحة الإدارة."
+                            else -> "لم يمكن تأكيد أن الرد صفحة إدارة محمية."
                         }
-                        outcome = "$responseHint HTTP $loginCode. لم يتم اعتبار الدخول ناجحًا."
+                        outcome = "$reason لم يتم إعلان نجاح الدخول."
                     }
                 }
             } catch (e: Exception) {
-                outcome = "تعذر إكمال تسجيل الدخول (" + e.javaClass.simpleName + ")."
-            } finally {
-                CookieHandler.setDefault(previousHandler)
+                outcome = "تعذر إكمال تسجيل الدخول (\${e.javaClass.simpleName})."
             }
-            runOnUiThread {
-                routerStatusText.text = "حالة الراوتر: $outcome"
-                if (!modelWasChosenManually && selectedModel.startsWith("Huawei HG")) {
-                    modelText.text = "الموديل: $selectedModel"
-                }
-            }
+            runOnUiThread { routerStatusText.text = "حالة الراوتر: $outcome" }
         }
     }
 
