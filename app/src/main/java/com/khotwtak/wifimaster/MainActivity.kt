@@ -632,12 +632,32 @@ class MainActivity : Activity() {
                 if (entryCode !in 200..399 || entryBody.isBlank()) {
                     outcome = "تعذر قراءة صفحة الراوتر (HTTP $entryCode)."
                 } else {
+                    // Some HG531 firmware branches use a challenge-based variant;
+                    // inspect the served page and util.js instead of guessing the algorithm.
+                    var utilJs = ""
+                    try {
+                        val util = open("$base/js/util.js")
+                        if (util.responseCode in 200..299) utilJs = readBody(util, 150000)
+                        util.disconnect()
+                    } catch (_: Exception) { }
+                    val loginScript = entryBody + "\\n" + utilJs
+                    val challenge = Regex("(?is)(?:var|let|const)\\\\s+chall?ange\\\\s*=\\\\s*['\\\"]([^'\\\"]+)['\\\"]")
+                        .find(loginScript)?.groupValues?.getOrNull(1)
+                        ?: Regex("(?is)<input\\\\b[^>]*(?:name|id)=['\\\"]chall?ange['\\\"][^>]*value=['\\\"]([^'\\\"]+)['\\\"]")
+                            .find(entryBody)?.groupValues?.getOrNull(1)
                     val shaHex = java.security.MessageDigest.getInstance("SHA-256")
                         .digest(pass.toByteArray(Charsets.UTF_8))
                         .joinToString("") { "%02x".format(it) }
-                    val passwordProof = android.util.Base64.encodeToString(
+                    val baseProof = android.util.Base64.encodeToString(
                         shaHex.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP
                     )
+                    val challengeMode = !challenge.isNullOrBlank() &&
+                        Regex("(?i)realpass|chall?ange").containsMatchIn(loginScript)
+                    val passwordProof = if (challengeMode) {
+                        java.security.MessageDigest.getInstance("SHA-256")
+                            .digest((baseProof + challenge).toByteArray(Charsets.UTF_8))
+                            .joinToString("") { "%02x".format(it) }
+                    } else baseProof
 
                     val requestCookies = linkedMapOf<String, String>()
                     entryCookies.forEach { pair -> requestCookies[pair.substringBefore("=")] = pair.substringAfter("=", "") }
@@ -652,7 +672,13 @@ class MainActivity : Activity() {
                         setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
                         setRequestProperty("Origin", base)
                     }
-                    val postBody = "Username=\${URLEncoder.encode(user, "UTF-8")}&Password=\${URLEncoder.encode(passwordProof, "UTF-8")}"
+                    val postBody = buildString {
+                        append("Username=").append(URLEncoder.encode(user, "UTF-8"))
+                        append("&Password=").append(URLEncoder.encode(passwordProof, "UTF-8"))
+                        if (challengeMode && !challenge.isNullOrBlank()) {
+                            append("&challange=").append(URLEncoder.encode(challenge, "UTF-8"))
+                        }
+                    }
                     login.outputStream.use { it.write(postBody.toByteArray(Charsets.UTF_8)) }
                     val loginCode = login.responseCode
                     val loginBody = readBody(login, 100000)
