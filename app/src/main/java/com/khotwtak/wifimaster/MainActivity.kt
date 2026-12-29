@@ -660,36 +660,59 @@ class MainActivity : Activity() {
                     }
                     login.outputStream.use { it.write(postBody.toByteArray(Charsets.UTF_8)) }
                     val loginCode = login.responseCode
+                    val loginLocation = login.getHeaderField("Location")
                     val loginBody = (if (loginCode in 200..399) login.inputStream else login.errorStream)
                         ?.bufferedReader()?.use { it.readText().take(100000) }.orEmpty()
                     login.disconnect()
 
-                    val validMarker = loginBody.contains("var pageName = '/html/content.asp'", true)
-                    val invalidMarker = loginBody.contains("var pageName = '/'", true)
-                    if (loginCode == 200 && validMarker) {
-                        // A login marker alone is not proof of an authenticated session.
-                        // Request the protected admin page using the same CookieManager session.
-                        val admin = (URL("$base/html/content.asp").openConnection() as HttpURLConnection).apply {
-                            requestMethod = "GET"
-                            connectTimeout = 6000
-                            readTimeout = 9000
-                            instanceFollowRedirects = false
-                            useCaches = false
-                            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
-                            setRequestProperty("Referer", "$base/")
-                        }
-                        val adminCode = admin.responseCode
-                        val adminUrl = admin.url.toString()
-                        val adminBody = (if (adminCode in 200..399) admin.inputStream else admin.errorStream)
-                            ?.bufferedReader()?.use { it.readText().take(250000) }.orEmpty()
-                        admin.disconnect()
-                        val adminTitle = Regex("(?is)<title[^>]*>(.*?)</title>")
-                            .find(adminBody)?.groupValues?.getOrNull(1)
-                            ?.replace(Regex("\\s+"), " ")?.trim()?.take(80)
-                        val looksLikeLogin = adminUrl.contains("login", true) ||
-                            adminBody.contains("txt_Username", true) ||
-                            adminBody.contains("login.cgi", true)
-                        if (adminCode in 200..299 && adminBody.isNotBlank() && !looksLikeLogin) {
+                    // Firmware variants do not all return the same JavaScript pageName marker.
+                    // Always verify the authenticated session against protected, read-only pages.
+                    val candidatePaths = linkedSetOf<String>()
+                    if (!loginLocation.isNullOrBlank()) {
+                        try {
+                            val redirected = URL(URL("$base/"), loginLocation)
+                            if (redirected.host == URL(base).host) candidatePaths.add(redirected.toString())
+                        } catch (_: Exception) { }
+                    }
+                    listOf("/html/content.asp", "/html/index.asp", "/html/index.html", "/index.asp")
+                        .forEach { candidatePaths.add("$base$it") }
+
+                    var adminCode = -1
+                    var adminUrl = ""
+                    var adminBody = ""
+                    for (candidate in candidatePaths) {
+                        try {
+                            val admin = (URL(candidate).openConnection() as HttpURLConnection).apply {
+                                requestMethod = "GET"
+                                connectTimeout = 6000
+                                readTimeout = 9000
+                                instanceFollowRedirects = true
+                                useCaches = false
+                                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+                                setRequestProperty("Referer", "$base/")
+                            }
+                            val code = admin.responseCode
+                            val resolvedUrl = admin.url.toString()
+                            val body = (if (code in 200..399) admin.inputStream else admin.errorStream)
+                                ?.bufferedReader()?.use { it.readText().take(250000) }.orEmpty()
+                            admin.disconnect()
+                            val isLoginPage = resolvedUrl.contains("login", true) ||
+                                body.contains("txt_Username", true) || body.contains("txt_Password", true) ||
+                                body.contains("login.cgi", true)
+                            val hasAdminClues = Regex("(?i)content\\.asp|wlan|wireless|device|status|menu|frameset|iframe|maintenance|system")
+                                .containsMatchIn(body)
+                            if (code in 200..299 && body.isNotBlank() && !isLoginPage && hasAdminClues) {
+                                adminCode = code
+                                adminUrl = resolvedUrl
+                                adminBody = body
+                                break
+                            }
+                        } catch (_: Exception) { }
+                    }
+                    val adminTitle = Regex("(?is)<title[^>]*>(.*?)</title>")
+                        .find(adminBody)?.groupValues?.getOrNull(1)
+                        ?.replace(Regex("\\s+"), " ")?.trim()?.take(80)
+                    if (adminCode in 200..299 && adminBody.isNotBlank()) {
                             routerSessionBase = base
                             // Huawei pages may be framesets or JS-driven menus rather than normal anchors.
                             // Collect same-router href/src targets and fetch only read-only page/script resources.
@@ -741,13 +764,13 @@ class MainActivity : Activity() {
                                 (modelFromAdmin?.let { " الموديل المكتشف: $it." } ?: " لم يظهر اسم الموديل في صفحات المعلومات المقروءة.") +
                                 (firmwareInfo?.let { " إصدار/معرّف محتمل: $it." } ?: "") +
                                 " تم فحص ${fetchedResources} من ${resourceTargets.size} موارد معلومات/إطارات/JavaScript للقراءة فقط."
-                        } else {
-                            outcome = "استجابة تسجيل الدخول بدت ناجحة، لكن تعذر إثبات فتح صفحة الإدارة. HTTP $adminCode، الرابط: $adminUrl."
-                        }
-                    } else if (loginCode == 200 && invalidMarker) {
-                        outcome = "الراوتر رفض بيانات الدخول أو صلاحية الحساب. لم يتم تأكيد الجلسة."
                     } else {
-                        outcome = "وصلنا إلى صفحة Huawei، لكن الرد لم يحتوِ علامة نجاح الدخول المتوقعة. HTTP $loginCode."
+                        val responseHint = when {
+                            loginBody.contains("pageName = '/'", true) -> "الراوتر أعاد مؤشر رفض الدخول."
+                            loginCode in 400..499 -> "الراوتر رفض الطلب أو بيانات الدخول."
+                            else -> "لم نستطع إثبات فتح صفحة الإدارة بعد طلب الدخول."
+                        }
+                        outcome = "$responseHint HTTP $loginCode. لم يتم اعتبار الدخول ناجحًا."
                     }
                 }
             } catch (e: Exception) {
