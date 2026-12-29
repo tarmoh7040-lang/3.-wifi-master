@@ -70,15 +70,29 @@ object RouterProfiles {
 
     fun detect(fingerprint: String): RouterProfile? {
         val value = fingerprint.lowercase()
-        // Prefer exact device/firmware fingerprints over broad vendor matches.
-        return all.firstOrNull { profile ->
-            profile.id == "zte-h168n-v35-orange" &&
-                (
-                    profile.fingerprints.any { value.contains(it) } ||
-                    (value.contains("h168n") && Regex("""v3\\.5(?:\\.\\d+)?""", RegexOption.IGNORE_CASE).containsMatchIn(value))
-                )
-        } ?: all.drop(1).firstOrNull { profile ->
-            profile.fingerprints.any(value::contains)
+
+        // Exact model identifiers always take priority over generic vendor names.
+        val exact = listOf(
+            all.first { it.id == "zte-h168n-v35-orange" },
+            all.first { it.id == "zte-h168n" },
+            all.first { it.id == "zte-h188a" },
+            all.first { it.id == "huawei-hg531" }
+        ).firstOrNull { profile ->
+            profile.fingerprints.any { marker ->
+                marker.length >= 5 && value.contains(marker)
+            }
         }
+        if (exact != null) return exact
+
+        // Generic vendor detection must not choose the first matching list item.
+        // If the same page/resources contain conflicting vendor names, return null.
+        val vendorProfiles = all.filter { profile ->
+            profile.fingerprints.any { marker ->
+                marker.length >= 4 && value.contains(marker)
+            }
+        }
+        val vendors = vendorProfiles.map { it.vendor }.distinct()
+        if (vendors.size != 1) return null
+        return vendorProfiles.firstOrNull()
     }
 }

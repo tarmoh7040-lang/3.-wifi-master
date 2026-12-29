@@ -356,9 +356,13 @@ class MainActivity : Activity() {
                 val title = decodeHtmlEntities(rawTitle.orEmpty())
                     .replace(Regex("\\s+"), " ").trim().take(70)
                 val decodedPage = decodeHtmlEntities(page)
-                val fingerprint = (title + " " + decodedPage + " " + server.orEmpty() + " " + resourceFingerprint).lowercase()
-                // Huawei HG531-family login page fingerprint. Do not label a generic Huawei page as HG531.
-                detectedModel = RouterProfiles.detect(fingerprint)?.displayName
+                // Identify the vendor from the landing page itself first. Shared JavaScript
+                // libraries and menu assets can mention unrelated vendors and must not override it.
+                val pageFingerprint = (title + " " + decodedPage + " " + server.orEmpty()).lowercase()
+                val pageVendor = RouterProfiles.detect(pageFingerprint)
+                val assetFingerprint = resourceFingerprint.toString().lowercase()
+                val assetVendor = if (pageVendor == null) RouterProfiles.detect(assetFingerprint) else null
+                detectedModel = (pageVendor ?: assetVendor)?.displayName
                 message = when (code) {
                     in 200..399 -> "الراوتر يستجيب محليًا (HTTP $code)."
                     401, 403 -> "صفحة الراوتر متاحة وتطلب صلاحية دخول (HTTP $code)."
