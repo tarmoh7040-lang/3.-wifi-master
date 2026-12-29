@@ -226,7 +226,7 @@ class MainActivity : Activity() {
 
         root.addView(card().apply {
             addView(text("حول التطبيق", 19f, Color.WHITE, true))
-            addView(text("WiFi Master • الإصدار ${BuildConfig.VERSION_NAME}", 13f, pale))
+            addView(text("WiFi Master • الإصدار 0.10.3", 13f, pale))
             addView(text("صنع بواسطة طارق أبو عبادي", 17f, cyan, true).apply {
                 gravity = Gravity.CENTER
                 setPadding(0, dp(14), 0, dp(5))
