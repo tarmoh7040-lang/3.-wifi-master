@@ -641,9 +641,9 @@ class MainActivity : Activity() {
                         util.disconnect()
                     } catch (_: Exception) { }
                     val loginScript = entryBody + "\\n" + utilJs
-                    val challenge = Regex("(?is)(?:var|let|const)\\\\s+chall?ange\\\\s*=\\\\s*['\\\"]([^'\\\"]+)['\\\"]")
+                    val challenge = Regex("(?is)(?:var|let|const)\\s+chall(?:a|e)nge\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]")
                         .find(loginScript)?.groupValues?.getOrNull(1)
-                        ?: Regex("(?is)<input\\\\b[^>]*(?:name|id)=['\\\"]chall?ange['\\\"][^>]*value=['\\\"]([^'\\\"]+)['\\\"]")
+                        ?: Regex("(?is)<input\\b[^>]*(?:name|id)=['\\\"]chall(?:a|e)nge['\\\"][^>]*value=['\\\"]([^'\\\"]+)['\\\"]")
                             .find(entryBody)?.groupValues?.getOrNull(1)
                     val shaHex = java.security.MessageDigest.getInstance("SHA-256")
                         .digest(pass.toByteArray(Charsets.UTF_8))
@@ -652,7 +652,7 @@ class MainActivity : Activity() {
                         shaHex.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP
                     )
                     val challengeMode = !challenge.isNullOrBlank() &&
-                        Regex("(?i)realpass|chall?ange").containsMatchIn(loginScript)
+                        Regex("(?i)realpass|chall(?:a|e)nge").containsMatchIn(loginScript)
                     val passwordProof = if (challengeMode) {
                         java.security.MessageDigest.getInstance("SHA-256")
                             .digest((baseProof + challenge).toByteArray(Charsets.UTF_8))
