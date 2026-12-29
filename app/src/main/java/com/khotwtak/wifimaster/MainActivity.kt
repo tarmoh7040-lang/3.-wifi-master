@@ -764,9 +764,6 @@ class MainActivity : Activity() {
                                 (modelFromAdmin?.let { " الموديل المكتشف: $it." } ?: " لم يظهر اسم الموديل في صفحات المعلومات المقروءة.") +
                                 (firmwareInfo?.let { " إصدار/معرّف محتمل: $it." } ?: "") +
                                 " تم فحص ${fetchedResources} من ${resourceTargets.size} موارد معلومات/إطارات/JavaScript للقراءة فقط."
-                        } else {
-                            outcome = "استجابة تسجيل الدخول بدت ناجحة، لكن تعذر إثبات فتح صفحة الإدارة. HTTP $adminCode، الرابط: $adminUrl."
-                        }
                     } else {
                         val responseHint = when {
                             loginBody.contains("pageName = '/'", true) -> "الراوتر أعاد مؤشر رفض الدخول."
