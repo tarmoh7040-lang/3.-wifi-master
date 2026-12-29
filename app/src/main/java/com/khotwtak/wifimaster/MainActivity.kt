@@ -361,8 +361,13 @@ class MainActivity : Activity() {
                 val pageFingerprint = (title + " " + decodedPage + " " + server.orEmpty()).lowercase()
                 val pageVendor = RouterProfiles.detect(pageFingerprint)
                 val assetFingerprint = resourceFingerprint.toString().lowercase()
-                val assetVendor = if (pageVendor == null) RouterProfiles.detect(assetFingerprint) else null
-                detectedModel = (pageVendor ?: assetVendor)?.displayName
+                // Assets may contain shared vendor libraries (including unrelated brands).
+                // Only accept a model-specific fingerprint from assets, never a generic vendor marker.
+                val exactAssetProfile = RouterProfiles.all.firstOrNull { profile ->
+                    profile.id in setOf("zte-h168n-v35-orange", "zte-h188a", "huawei-hg531") &&
+                        profile.fingerprints.any { marker -> assetFingerprint.contains(marker) }
+                }
+                detectedModel = (pageVendor ?: exactAssetProfile)?.displayName
                 message = when (code) {
                     in 200..399 -> "الراوتر يستجيب محليًا (HTTP $code)."
                     401, 403 -> "صفحة الراوتر متاحة وتطلب صلاحية دخول (HTTP $code)."
@@ -386,7 +391,8 @@ class MainActivity : Activity() {
                         "الموديل المكتشف تلقائيًا: $detectedModel"
                     }
                 } else if (detectedModel == null && !modelWasChosenManually) {
-                    modelText.text = "لم يتم التعرف تلقائيًا على الموديل؛ اختره يدويًا."
+                    selectedModel = "موديل آخر / سوفت معدل"
+                    modelText.text = "لم يتم تأكيد الشركة أو الموديل من صفحة الراوتر؛ لن نخمن نوعه."
                 }
             }
         }
